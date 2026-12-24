@@ -11,6 +11,7 @@ import numpy as np
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
+from gexlab import config
 from gexlab.analytics.breadth import (
     compute_roro_score,
     compute_sector_breadth,
@@ -57,13 +58,15 @@ def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
 
 def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: str = "oi") -> dict:
     st = WORKER.state
+    if config.is_demo() and not st.candles_m1:
+        st._init_demo_universe()
     tk = ticker.upper()
-    if tk not in st.chains:
+    if tk not in ("NDX", "SPX", "QQQ", "SPY", "GLD", "SLV", "IBIT"):
         tk = "NDX"
     st.active_ticker = tk
 
     with st._lock:
-        recs = list(st.chains[tk].values())
+        recs = list((st.chains.get(tk) or {}).values())
         spot = float(st.spots.get(tk, 21240.0))
         nq_spot = float(st.spots.get("NQ", spot + 75.0)) if tk == "NDX" else float(st.spots.get("ES", spot + 22.0))
         qqq_spot = float(st.spots.get("QQQ", 518.0))
@@ -447,7 +450,8 @@ def dashboard_whatif(ticker: str = Query("NDX")):
     st = WORKER.state
     tk = ticker.upper()
     with st._lock:
-        recs = [r for r in st.chains.get(tk, st.chains["NDX"]).values() if r.dte <= 14]
+        chain_map = st.chains.get(tk) or st.chains.get("NDX") or {}
+        recs = [r for r in chain_map.values() if r.dte <= 14]
         spot = float(st.spots.get(tk, 21240.0))
     K = np.array([r.strike for r in recs], dtype=float)
     T = np.array([max(r.dte / 365.0, 0.25 / 365.0) for r in recs], dtype=float)

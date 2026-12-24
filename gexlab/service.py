@@ -191,6 +191,11 @@ def cached_chain(ticker: str) -> tuple[Chain, _Entry, bool]:
                 ch = fetch_chain(ticker, "low")
                 e = _Entry(ch)
                 _CHAINS[ticker] = e
+                try:
+                    from gexlab.sources.schwab_stream import WORKER
+                    WORKER.state.sync_from_chain(ch)
+                except Exception:
+                    pass
                 if not config.is_demo():
                     _log_levels(ticker, ch)
                     heatmap.observe(ch)

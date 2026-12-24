@@ -38,9 +38,11 @@ function readLayout(): Layout {
   return DEFAULT_LAYOUT;
 }
 
-export default function PainelOperacional() {
-  const ticker = "NDX";
-  const [unit, setUnit] = useState<"NDX" | "NQ">("NDX");
+export default function PainelOperacional({ initialTicker = "NDX" }: { initialTicker?: string }) {
+  const ticker = ["NDX", "SPX", "QQQ", "SPY"].includes(initialTicker.toUpperCase())
+    ? initialTicker.toUpperCase()
+    : "NDX";
+  const [unit, setUnit] = useState<"NDX" | "NQ">(ticker === "NDX" ? "NDX" : "NQ");
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
   const [customizing, setCustomizing] = useState(false);

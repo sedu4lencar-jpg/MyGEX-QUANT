@@ -87,7 +87,7 @@ class OptionRecord:
 class HybridMarketState:
     """Thread-safe in-memory state merging REST cold chain + WS hot ticks + equities."""
 
-    def __init__(self) -> None:
+    def __init__(self, demo: bool | None = None) -> None:
         self._lock = threading.Lock()
         self.cfg = load_ndx_config()
         self.status = StreamStatus()
@@ -96,50 +96,38 @@ class HybridMarketState:
         self.last_resub_ts: float = 0.0
         self.subscribed_symbols: list[str] = []
 
-        # ticker -> list[OptionRecord]
         self.chains: dict[str, dict[str, OptionRecord]] = {}
-        self.spots: dict[str, float] = {
-            "NDX": 21240.0,
-            "NQ": 21315.0,
-            "QQQ": 518.0,
-            "SPX": 5980.0,
-            "ES": 6002.0,
-            "SPY": 596.5,
-            "GLD": 244.5,
-            "SLV": 28.2,
-            "IBIT": 54.8,
-        }
-        self.session_open: dict[str, float] = {
-            "NDX": 21180.0,
-            "NQ": 21255.0,
-            "SPX": 5965.0,
-            "GLD": 243.8,
-            "SLV": 28.0,
-            "IBIT": 54.2,
-        }
-        self.prev_close: dict[str, float] = {
-            "NDX": 21145.0,
-            "NQ": 21220.0,
-            "SPX": 5955.0,
-            "GLD": 243.2,
-            "SLV": 27.9,
-            "IBIT": 53.9,
-        }
-        self.overnight_hi_lo: dict[str, tuple[float, float]] = {
-            "NDX": (21265.0, 21120.0),
-            "NQ": (21340.0, 21195.0),
-            "SPX": (5992.0, 5948.0),
-            "GLD": (245.1, 242.9),
-            "SLV": (28.5, 27.7),
-            "IBIT": (55.4, 53.5),
-        }
+        self.spots: dict[str, float] = {}
+        self.session_open: dict[str, float] = {}
+        self.prev_close: dict[str, float] = {}
+        self.overnight_hi_lo: dict[str, tuple[float, float]] = {}
         self.equities_day: dict[str, float] = {}
         self.equities_15m: dict[str, float] = {}
         self.macro_history: dict[str, list[dict]] = {}
         self.candles_m1: dict[str, list[dict]] = {}
-        self._init_demo_universe()
+
+        use_demo = config.is_demo() if demo is None else demo
+        if use_demo:
+            self._init_demo_universe()
 
     def _init_demo_universe(self) -> None:
+        self.spots.update({
+            "NDX": 21240.0, "NQ": 21315.0, "QQQ": 518.0,
+            "SPX": 5980.0, "ES": 6002.0, "SPY": 596.5,
+            "GLD": 244.5, "SLV": 28.2, "IBIT": 54.8,
+        })
+        self.session_open.update({
+            "NDX": 21180.0, "NQ": 21255.0, "SPX": 5965.0,
+            "GLD": 243.8, "SLV": 28.0, "IBIT": 54.2,
+        })
+        self.prev_close.update({
+            "NDX": 21145.0, "NQ": 21220.0, "SPX": 5955.0,
+            "GLD": 243.2, "SLV": 27.9, "IBIT": 53.9,
+        })
+        self.overnight_hi_lo.update({
+            "NDX": (21265.0, 21120.0), "NQ": (21340.0, 21195.0), "SPX": (5992.0, 5948.0),
+            "GLD": (245.1, 242.9), "SLV": (28.5, 27.7), "IBIT": (55.4, 53.5),
+        })
         rng = np.random.default_rng(20261224)
         for sector_tickers in self.cfg["sectors"].values():
             for t in sector_tickers:
@@ -277,6 +265,30 @@ class HybridMarketState:
                 return False
             return abs(current_spot - self.anchor_spot) > RESUBSCRIBE_SIGMA_FRAC * sigma_day
 
+    def sync_from_chain(self, chain) -> None:
+        """Bridge a gexlab.models.Chain (from Live map / service.cached_chain) into HybridMarketState."""
+        tk = chain.ticker.upper()
+        today = datetime.now(timezone.utc).date()
+        recs = [
+            OptionRecord(
+                symbol=c.symbol,
+                expiry=c.expiry,
+                dte=max((c.expiry - today).days, 0),
+                strike=float(c.strike),
+                is_call=(c.type == "call"),
+                oi=float(c.oi or 0.0),
+                volume=float(c.volume or 0.0),
+                iv=float(c.iv or 0.20),
+                bid=float(c.bid or 0.0),
+                ask=float(c.ask or 0.0),
+                last=float(c.bid or 0.0),
+            )
+            for c in chain.contracts
+        ]
+        self.merge_rest_chain(tk, recs)
+        with self._lock:
+            self.spots[tk] = float(chain.spot.price)
+
     def merge_rest_chain(self, ticker: str, records: list[OptionRecord]) -> None:
         """Cold-layer REST merge without wiping out fresher WS quote fields."""
         tk = ticker.upper()
@@ -388,29 +400,149 @@ class SchwabStreamWorker:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
 
+    def _hydrate_real_data(self) -> None:
+        """Hydrate real market data from Schwab REST (when connected) + free Yahoo Finance v8."""
+        from gexlab.sources.free_realtime import fetch_yahoo_history
+
+        # 1. Schwab REST batch quotes + M1 price_history
+        if schwab.connected():
+            try:
+                creds = schwab.load_credentials()
+                if creds is not None:
+                    client = schwab._client(creds)
+                    eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
+                    all_syms = [*eq_syms, "$NDX", "$SPX", "$VIX", "$TNX", "$IRX", "QQQ", "SPY", "UUP", "SHY", "IEF", "FXY"]
+                    resp = client.quotes(all_syms)
+                    if resp.ok:
+                        qmap = resp.json()
+                        with self.state._lock:
+                            for sym, payload in qmap.items():
+                                q = payload.get("quote") or {}
+                                last_px = q.get("lastPrice") or q.get("mark") or q.get("closePrice")
+                                open_px = q.get("openPrice")
+                                close_px = q.get("closePrice")
+                                net_pct = q.get("netPercentChange")
+                                if sym in eq_syms and net_pct is not None:
+                                    self.state.equities_day[sym] = float(net_pct) / 100.0
+                                    self.state.equities_15m.setdefault(sym, float(net_pct) / 400.0)
+                                elif sym == "$NDX" and last_px:
+                                    self.state.spots["NDX"] = float(last_px)
+                                    if open_px:
+                                        self.state.session_open["NDX"] = float(open_px)
+                                    if close_px:
+                                        self.state.prev_close["NDX"] = float(close_px)
+                                elif sym == "$SPX" and last_px:
+                                    self.state.spots["SPX"] = float(last_px)
+                                    if open_px:
+                                        self.state.session_open["SPX"] = float(open_px)
+                                    if close_px:
+                                        self.state.prev_close["SPX"] = float(close_px)
+                                elif sym == "QQQ" and last_px:
+                                    self.state.spots["QQQ"] = float(last_px)
+                                elif sym == "SPY" and last_px:
+                                    self.state.spots["SPY"] = float(last_px)
+                    # Real M1 candles for $NDX from Schwab price_history
+                    ph = client.price_history("$NDX", periodType="day", period=5, frequencyType="minute", frequency=1, needExtendedHoursData=True)
+                    if ph.ok:
+                        candles = ph.json().get("candles") or []
+                        if candles:
+                            bars = [
+                                {
+                                    "time": int(c["datetime"] // 1000),
+                                    "o": round(float(c["open"]), 2),
+                                    "h": round(float(c["high"]), 2),
+                                    "l": round(float(c["low"]), 2),
+                                    "c": round(float(c["close"]), 2),
+                                    "v": int(c.get("volume") or 1),
+                                }
+                                for c in candles
+                            ]
+                            with self.state._lock:
+                                self.state.candles_m1["NDX"] = bars
+                                self.state.spots["NDX"] = bars[-1]["c"]
+                                hi = max(b["h"] for b in bars[-390:])
+                                lo = min(b["l"] for b in bars[-390:])
+                                self.state.overnight_hi_lo["NDX"] = (hi, lo)
+            except Exception as exc:  # noqa: BLE001
+                log.debug("Schwab REST hydration error: %s", exc)
+
+        # 2. Free Yahoo Finance v8 for macro history & any missing index/futures series
+        macro_map = {
+            "DXY": "DX-Y.NYB",
+            "US02": "^IRX",
+            "US10": "^TNX",
+            "USDJPY": "JPY=X",
+            "VIX": "^VIX",
+            "SPX": "^GSPC",
+        }
+        for key, ysym in macro_map.items():
+            yh = fetch_yahoo_history(ysym, interval="5m", range_str="5d")
+            bars = yh.get("bars") or []
+            if bars:
+                pts = [
+                    {"ts": datetime.fromtimestamp(b["time"], tz=timezone.utc).isoformat(), "value": b["c"]}
+                    for b in bars[-288:]
+                ]
+                with self.state._lock:
+                    self.state.macro_history[key] = pts
+                    if key == "SPX" and yh.get("price"):
+                        self.state.spots.setdefault("SPX", float(yh["price"]))
+                        if yh.get("prev_close"):
+                            self.state.prev_close.setdefault("SPX", float(yh["prev_close"]))
+
+        # Futures NQ=F / ES=F & fallback NDX bars if Schwab price_history wasn't available
+        for fut_k, ysym in (("NQ", "NQ=F"), ("ES", "ES=F")):
+            yh = fetch_yahoo_history(ysym, interval="1m", range_str="1d")
+            if yh.get("price"):
+                with self.state._lock:
+                    self.state.spots[fut_k] = float(yh["price"])
+        if not self.state.candles_m1.get("NDX"):
+            yh_ndx = fetch_yahoo_history("^NDX", interval="5m", range_str="5d")
+            if yh_ndx.get("bars"):
+                with self.state._lock:
+                    self.state.candles_m1["NDX"] = yh_ndx["bars"]
+                    if yh_ndx.get("price"):
+                        self.state.spots.setdefault("NDX", float(yh_ndx["price"]))
+                    if yh_ndx.get("prev_close"):
+                        self.state.prev_close.setdefault("NDX", float(yh_ndx["prev_close"]))
+
+        # Equities fallback via Yahoo Finance if Schwab didn't populate all 29
+        missing_eq = [t for s in self.state.cfg["sectors"].values() for t in s if t not in self.state.equities_day]
+        for sym in missing_eq:
+            yh = fetch_yahoo_history(sym, interval="15m", range_str="2d")
+            bars = yh.get("bars") or []
+            prev_c = yh.get("prev_close")
+            px = yh.get("price")
+            if px and prev_c:
+                with self.state._lock:
+                    self.state.equities_day[sym] = (float(px) / float(prev_c)) - 1.0
+                    if len(bars) >= 2:
+                        self.state.equities_15m[sym] = (float(bars[-1]["c"]) / float(bars[-2]["c"])) - 1.0
+
     def _run_loop(self) -> None:
         backoff = 2.0
+        hydrated = False
         while not self._stop.is_set():
-            if config.is_demo() or not schwab.connected():
+            if config.is_demo():
                 self.state.status.mode = "demo"
                 self.state.status.ws_connected = False
+                if not self.state.candles_m1:
+                    self.state._init_demo_universe()
                 self.state.step_demo_tick()
                 self._stop.wait(2.5)
                 continue
 
-            # Complement anything Schwab does not cover via free real-time feeds
-            try:
-                from gexlab.sources.free_realtime import fetch_free_macro_snapshot
-                snap = fetch_free_macro_snapshot()
-                with self.state._lock:
-                    for k, item in snap.items():
-                        if k in self.state.macro_history:
-                            self.state.macro_history[k].append({"ts": item["ts"], "value": item["price"]})
-                            self.state.macro_history[k] = self.state.macro_history[k][-288:]
-                        elif k in ("NQ", "ES"):
-                            self.state.spots[k] = item["price"]
-            except Exception:
-                pass
+            if not hydrated:
+                self._hydrate_real_data()
+                self._poll_cold_rest()
+                hydrated = True
+
+            if not schwab.connected():
+                self.state.status.mode = "free_realtime"
+                self.state.status.ws_connected = False
+                self._hydrate_real_data()
+                self._stop.wait(30.0)
+                continue
 
             # Attempt live Schwab stream + REST cold polling
             try:
@@ -423,6 +555,7 @@ class SchwabStreamWorker:
                 self.state.status.error = str(exc)
                 self.state.status.backoff_s = backoff
                 self._poll_cold_rest()
+                self._hydrate_real_data()
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2.0, 120.0)
 

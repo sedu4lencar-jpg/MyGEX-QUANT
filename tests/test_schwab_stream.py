@@ -4,7 +4,7 @@ from gexlab.sources.schwab_stream import HybridMarketState, MAX_STREAM_CONTRACTS
 
 
 def test_hot_contract_limit_and_resubscribe_cooldown():
-    st = HybridMarketState()
+    st = HybridMarketState(demo=True)
     hot = st.select_hot_contracts("NDX", 21240.0, max_contracts=MAX_STREAM_CONTRACTS)
     assert 0 < len(hot) <= MAX_STREAM_CONTRACTS
 
@@ -25,7 +25,7 @@ def test_hot_contract_limit_and_resubscribe_cooldown():
 
 
 def test_ws_tick_lee_ready_accumulation():
-    st = HybridMarketState()
+    st = HybridMarketState(demo=True)
     sym = next(iter(st.chains["NDX"].keys()))
     rec = st.chains["NDX"][sym]
     rec.prev_volume = 100.0

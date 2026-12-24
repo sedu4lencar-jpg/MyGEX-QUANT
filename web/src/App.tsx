@@ -170,7 +170,7 @@ export default function App() {
               />
               <Boundary resetKey={route}>
                 {route === "/live" && !awaitingDefault && <LiveMap key="live" initialTicker={ticker} onTicker={setTicker} />}
-                {route === "/painel" && <PainelOperacional key="painel" />}
+                {route === "/painel" && <PainelOperacional key="painel" initialTicker={ticker} />}
               </Boundary>
             </main>
 
