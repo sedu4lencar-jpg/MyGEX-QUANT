@@ -1,0 +1,497 @@
+"""Hybrid Schwab Streamer + REST Cold-Layer Worker & Demo Simulator.
+
+Runs schwabdev.Stream in an isolated background thread so FastAPI's main event
+loop is never blocked.
+
+Architecture:
+- Hot Layer (LEVELONE_OPTIONS via WebSocket):
+  - Caps simultaneous subscriptions at MAX_STREAM_CONTRACTS (480, within 450-500).
+  - Filters ATM +- N strikes on 0DTE, 1DTE, and nearest weekly.
+  - Dynamically re-subscribes (UNSUBS + ADD) when |S_now - S_anchor| > 0.25 * sigma_day
+    with a minimum 10s cooldown to prevent thrashing.
+- Cold Layer (GET /marketdata/v1/chains via REST):
+  - Polls every 120-300s covering up to 14-30 DTE and distant wings.
+  - Atomically merges WS live quote/IV/volume updates over the REST snapshot.
+- Equities & Macro (LEVELONE_EQUITIES):
+  - Subscribes 29 NDX stocks, $VIX, and macro proxies (UUP, SHY, IEF, FXY).
+- Automatic Fallback & Demo Mode:
+  - Exponential backoff on WS disconnect, degrading gracefully to REST.
+  - Full deterministic + jittered synthetic market simulator when GEXLAB_DEMO=1
+    or when Schwab keys/tokens are unavailable.
+"""
+from __future__ import annotations
+
+import copy
+import logging
+import math
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import numpy as np
+
+from gexlab import config, service
+from gexlab.analytics.breadth import load_ndx_config
+from gexlab.core.greeks import (
+    compute_expected_move,
+    compute_exposures,
+    compute_max_pain,
+    compute_whatif_matrix,
+    find_gamma_flips,
+    nearest_gamma_flip,
+)
+from gexlab.engine import bsm
+from gexlab.sources import schwab
+
+log = logging.getLogger("gexlab.schwab_stream")
+BRT = ZoneInfo("America/Sao_Paulo")
+
+MAX_STREAM_CONTRACTS = 480
+RESUBSCRIBE_COOLDOWN_S = 10.0
+COLD_POLL_INTERVAL_S = 180.0
+RESUBSCRIBE_SIGMA_FRAC = 0.25
+
+
+@dataclass
+class StreamStatus:
+    mode: str = "demo"               # "ws_live" | "rest_fallback" | "demo"
+    ws_connected: bool = False
+    subscribed_options: int = 0
+    subscribed_equities: int = 0
+    last_ws_msg_ts: str | None = None
+    last_rest_poll_ts: str | None = None
+    backoff_s: float = 0.0
+    error: str | None = None
+
+
+@dataclass
+class OptionRecord:
+    symbol: str
+    expiry: date
+    dte: int
+    strike: float
+    is_call: bool
+    oi: float
+    volume: float
+    iv: float
+    bid: float
+    ask: float
+    last: float
+    delta_volume: float = 0.0
+    prev_volume: float = 0.0
+    prev_price: float | None = None
+
+
+class HybridMarketState:
+    """Thread-safe in-memory state merging REST cold chain + WS hot ticks + equities."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.cfg = load_ndx_config()
+        self.status = StreamStatus()
+        self.active_ticker: str = "NDX"
+        self.anchor_spot: float | None = None
+        self.last_resub_ts: float = 0.0
+        self.subscribed_symbols: list[str] = []
+
+        # ticker -> list[OptionRecord]
+        self.chains: dict[str, dict[str, OptionRecord]] = {}
+        self.spots: dict[str, float] = {
+            "NDX": 21240.0,
+            "NQ": 21315.0,
+            "QQQ": 518.0,
+            "SPX": 5980.0,
+            "ES": 6002.0,
+            "SPY": 596.5,
+            "GLD": 244.5,
+            "SLV": 28.2,
+            "IBIT": 54.8,
+        }
+        self.session_open: dict[str, float] = {
+            "NDX": 21180.0,
+            "NQ": 21255.0,
+            "SPX": 5965.0,
+            "GLD": 243.8,
+            "SLV": 28.0,
+            "IBIT": 54.2,
+        }
+        self.prev_close: dict[str, float] = {
+            "NDX": 21145.0,
+            "NQ": 21220.0,
+            "SPX": 5955.0,
+            "GLD": 243.2,
+            "SLV": 27.9,
+            "IBIT": 53.9,
+        }
+        self.overnight_hi_lo: dict[str, tuple[float, float]] = {
+            "NDX": (21265.0, 21120.0),
+            "NQ": (21340.0, 21195.0),
+            "SPX": (5992.0, 5948.0),
+            "GLD": (245.1, 242.9),
+            "SLV": (28.5, 27.7),
+            "IBIT": (55.4, 53.5),
+        }
+        self.equities_day: dict[str, float] = {}
+        self.equities_15m: dict[str, float] = {}
+        self.macro_history: dict[str, list[dict]] = {}
+        self.candles_m1: dict[str, list[dict]] = {}
+        self._init_demo_universe()
+
+    def _init_demo_universe(self) -> None:
+        rng = np.random.default_rng(20261224)
+        for sector_tickers in self.cfg["sectors"].values():
+            for t in sector_tickers:
+                r_day = float(rng.normal(0.0045, 0.012))
+                r_15m = float(rng.normal(0.0008, 0.003))
+                self.equities_day[t] = r_day
+                self.equities_15m[t] = r_15m
+
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        # Generate 24h (288 x 5m points) of macro sparklines
+        macro_bases = {
+            "DXY": 106.4,
+            "US02": 4.28,
+            "US10": 4.46,
+            "USDJPY": 154.2,
+            "VIX": 16.4,
+            "SPX": 5980.0,
+        }
+        for key, base in macro_bases.items():
+            pts = []
+            val = base
+            vol = base * 0.0012 if key != "VIX" else 0.18
+            for i in range(288):
+                ts = (now - timedelta(minutes=5 * (287 - i))).isoformat()
+                val = max(val + float(rng.normal(0, vol)), 0.1)
+                pts.append({"ts": ts, "value": round(val, 4)})
+            self.macro_history[key] = pts
+
+        # Generate M1 candles for NDX and SPX (720 bars = 12h)
+        for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+            base_px = self.session_open.get(tk, 21180.0)
+            bars = []
+            px = base_px
+            step_vol = base_px * 0.00045
+            for i in range(720):
+                ts_dt = now - timedelta(minutes=719 - i)
+                o = px
+                c = max(o + float(rng.normal(0.02 * step_vol, step_vol)), 1.0)
+                h = max(o, c) + abs(float(rng.normal(0, step_vol * 0.5)))
+                l = min(o, c) - abs(float(rng.normal(0, step_vol * 0.5)))
+                bars.append({
+                    "time": int(ts_dt.timestamp()),
+                    "o": round(o, 2),
+                    "h": round(h, 2),
+                    "l": round(l, 2),
+                    "c": round(c, 2),
+                })
+                px = c
+            self.candles_m1[tk] = bars
+            self.spots[tk] = round(px, 2)
+            if tk == "NDX":
+                self.spots["NQ"] = round(px + 75.0, 2)
+            elif tk == "SPX":
+                self.spots["ES"] = round(px + 22.0, 2)
+
+        # Build initial chains for NDX, SPX, GLD, SLV, IBIT
+        for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+            self.chains[tk] = self._build_synthetic_chain(tk)
+
+    def _build_synthetic_chain(self, ticker: str) -> dict[str, OptionRecord]:
+        spot = self.spots.get(ticker, 21200.0)
+        today = datetime.now(timezone.utc).date()
+        expiries = [today, today + timedelta(days=1), today + timedelta(days=7), today + timedelta(days=14)]
+        step = 50.0 if ticker == "NDX" else (25.0 if ticker == "SPX" else (2.0 if ticker == "GLD" else 0.5))
+        center = round(spot / step) * step
+        strikes = [center + i * step for i in range(-22, 23)]
+        rng = np.random.default_rng(abs(hash(ticker)) % (2**31))
+
+        out: dict[str, OptionRecord] = {}
+        for exp in expiries:
+            dte = max((exp - today).days, 0)
+            T = max(dte / 365.0, 0.25 / 365.0)
+            for k in strikes:
+                dist = abs(k - spot) / spot
+                iv_base = 0.19 if ticker in ("NDX", "SPX") else 0.24
+                iv = iv_base + 0.35 * dist + (0.02 if k < spot else 0.0)
+                for is_call in (True, False):
+                    cp = "C" if is_call else "P"
+                    sym = f"{ticker}{exp.strftime('%y%m%d')}{cp}{int(round(k * 1000)):08d}"
+                    px = bsm.option_price(spot, k, T, 0.0418, iv, "call" if is_call else "put")
+                    # Place heavy call OI above spot and heavy put OI below spot
+                    if is_call and k >= spot:
+                        oi = float(rng.integers(400, 3800)) * math.exp(-8.0 * dist)
+                        if abs(k - (center + 5 * step)) < 1e-6:
+                            oi *= 2.4
+                    elif (not is_call) and k <= spot:
+                        oi = float(rng.integers(400, 4200)) * math.exp(-8.0 * dist)
+                        if abs(k - (center - 5 * step)) < 1e-6:
+                            oi *= 2.5
+                    else:
+                        oi = float(rng.integers(50, 600)) * math.exp(-10.0 * dist)
+                    vol = float(int(oi * rng.uniform(0.1, 0.6)))
+                    out[sym] = OptionRecord(
+                        symbol=sym,
+                        expiry=exp,
+                        dte=dte,
+                        strike=float(k),
+                        is_call=is_call,
+                        oi=round(oi, 0),
+                        volume=vol,
+                        iv=round(iv, 4),
+                        bid=round(max(px * 0.98, 0.05), 2),
+                        ask=round(max(px * 1.02, 0.10), 2),
+                        last=round(max(px, 0.05), 2),
+                    )
+        return out
+
+    def select_hot_contracts(self, ticker: str, spot: float, max_contracts: int = MAX_STREAM_CONTRACTS) -> list[str]:
+        """Select up to max_contracts ATM +- N strikes from 0DTE, 1DTE, and nearest weekly."""
+        with self._lock:
+            chain = self.chains.get(ticker.upper(), {})
+            short_exps = [rec for rec in chain.values() if rec.dte <= 7]
+            short_exps.sort(key=lambda r: (r.dte, abs(r.strike - spot), r.strike))
+            return [r.symbol for r in short_exps[:max_contracts]]
+
+    def should_resubscribe(self, current_spot: float, sigma_day: float, now_ts: float | None = None) -> bool:
+        """Return True when |S_now - S_anchor| > 0.25 * sigma_day and cooldown >= 10s."""
+        now_ts = time.time() if now_ts is None else now_ts
+        with self._lock:
+            if self.anchor_spot is None or sigma_day <= 0:
+                return True
+            if now_ts - self.last_resub_ts < RESUBSCRIBE_COOLDOWN_S:
+                return False
+            return abs(current_spot - self.anchor_spot) > RESUBSCRIBE_SIGMA_FRAC * sigma_day
+
+    def merge_rest_chain(self, ticker: str, records: list[OptionRecord]) -> None:
+        """Cold-layer REST merge without wiping out fresher WS quote fields."""
+        tk = ticker.upper()
+        with self._lock:
+            existing = self.chains.setdefault(tk, {})
+            for rec in records:
+                prev = existing.get(rec.symbol)
+                if prev is not None and self.status.ws_connected and rec.symbol in self.subscribed_symbols:
+                    # Keep hot WS bid/ask/last/iv/volume, refresh OI from REST
+                    prev.oi = rec.oi
+                else:
+                    existing[rec.symbol] = rec
+            self.status.last_rest_poll_ts = datetime.now(timezone.utc).isoformat()
+
+    def apply_ws_option_tick(self, symbol: str, bid: float | None, ask: float | None,
+                             last: float | None, iv: float | None, volume: float | None) -> None:
+        """Hot-layer WS update with Lee-Ready delta volume inference."""
+        from gexlab.core.greeks import lee_ready_sign
+
+        with self._lock:
+            for chain in self.chains.values():
+                rec = chain.get(symbol)
+                if rec is None:
+                    continue
+                if bid is not None and bid > 0:
+                    rec.bid = float(bid)
+                if ask is not None and ask > 0:
+                    rec.ask = float(ask)
+                if last is not None and last > 0:
+                    rec.last = float(last)
+                if iv is not None and iv > 0:
+                    rec.iv = float(iv) if iv < 3.0 else float(iv) / 100.0
+                if volume is not None and volume >= rec.prev_volume:
+                    dv = volume - rec.prev_volume
+                    if dv > 0 and rec.bid > 0 and rec.ask > 0:
+                        sgn = lee_ready_sign(rec.last, rec.bid, rec.ask, rec.prev_price)
+                        rec.delta_volume += sgn * dv
+                    rec.prev_volume = float(volume)
+                    rec.volume = float(volume)
+                rec.prev_price = rec.last
+                self.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                break
+
+    def step_demo_tick(self) -> None:
+        """Advance synthetic market state slightly for live Demo Mode."""
+        rng = np.random.default_rng()
+        with self._lock:
+            for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+                bars = self.candles_m1.get(tk)
+                if not bars:
+                    continue
+                last_bar = bars[-1]
+                step = last_bar["c"] * 0.00035
+                new_c = round(max(last_bar["c"] + float(rng.normal(0, step)), 1.0), 2)
+                last_bar["c"] = new_c
+                last_bar["h"] = max(last_bar["h"], new_c)
+                last_bar["l"] = min(last_bar["l"], new_c)
+                self.spots[tk] = new_c
+            self.spots["NQ"] = round(self.spots["NDX"] + 75.0, 2)
+            self.spots["ES"] = round(self.spots["SPX"] + 22.0, 2)
+            for t in list(self.equities_day):
+                self.equities_day[t] = float(np.clip(self.equities_day[t] + rng.normal(0, 0.0004), -0.06, 0.06))
+                self.equities_15m[t] = float(np.clip(self.equities_15m[t] + rng.normal(0, 0.0002), -0.02, 0.02))
+
+
+class SchwabStreamWorker:
+    """Isolated background worker managing Schwab Stream + REST cold polling + Demo tick."""
+
+    def __init__(self, state: HybridMarketState | None = None) -> None:
+        self.state = state or HybridMarketState()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run_loop, name="schwab-stream-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+
+    def _run_loop(self) -> None:
+        backoff = 2.0
+        while not self._stop.is_set():
+            if config.is_demo() or not schwab.connected():
+                self.state.status.mode = "demo"
+                self.state.status.ws_connected = False
+                self.state.step_demo_tick()
+                self._stop.wait(2.5)
+                continue
+
+            # Complement anything Schwab does not cover via free real-time feeds
+            try:
+                from gexlab.sources.free_realtime import fetch_free_macro_snapshot
+                snap = fetch_free_macro_snapshot()
+                with self.state._lock:
+                    for k, item in snap.items():
+                        if k in self.state.macro_history:
+                            self.state.macro_history[k].append({"ts": item["ts"], "value": item["price"]})
+                            self.state.macro_history[k] = self.state.macro_history[k][-288:]
+                        elif k in ("NQ", "ES"):
+                            self.state.spots[k] = item["price"]
+            except Exception:
+                pass
+
+            # Attempt live Schwab stream + REST cold polling
+            try:
+                self._run_schwab_session()
+                backoff = 2.0
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Schwab stream degraded to REST fallback (%s); retrying in %.1fs", exc, backoff)
+                self.state.status.mode = "rest_fallback"
+                self.state.status.ws_connected = False
+                self.state.status.error = str(exc)
+                self.state.status.backoff_s = backoff
+                self._poll_cold_rest()
+                self._stop.wait(backoff)
+                backoff = min(backoff * 2.0, 120.0)
+
+    def _poll_cold_rest(self) -> None:
+        """Fetch full option chain via existing schwab.fetch_raw REST helper."""
+        tk = self.state.active_ticker
+        try:
+            as_of = datetime.now(timezone.utc)
+            cal = service.get_calendar(as_of)
+            ch = schwab.fetch_chain(tk, as_of, cal)
+            today = as_of.date()
+            recs = [
+                OptionRecord(
+                    symbol=c.symbol,
+                    expiry=c.expiry,
+                    dte=max((c.expiry - today).days, 0),
+                    strike=c.strike,
+                    is_call=(c.type == "call"),
+                    oi=float(c.oi or 0.0),
+                    volume=float(c.volume or 0.0),
+                    iv=float(c.iv or 0.20),
+                    bid=float(c.bid or 0.0),
+                    ask=float(c.ask or 0.0),
+                    last=float(c.bid or 0.0),
+                )
+                for c in ch.contracts
+            ]
+            self.state.merge_rest_chain(tk, recs)
+            self.state.spots[tk] = ch.spot.price
+        except Exception as exc:  # noqa: BLE001
+            self.state.status.error = f"REST poll error: {exc}"
+
+    def _run_schwab_session(self) -> None:
+        """Connect schwabdev Stream in this worker thread and manage hot subscriptions."""
+        creds = schwab.load_credentials()
+        if creds is None:
+            raise RuntimeError("Missing Schwab credentials")
+        client = schwab._client(creds)
+        streamer = client.stream
+
+        def _on_message(msg: dict | str) -> None:
+            import json as _json
+            data = _json.loads(msg) if isinstance(msg, str) else msg
+            for item in data.get("data", []):
+                svc = item.get("service")
+                for row in item.get("content", []):
+                    key = row.get("key")
+                    if not key:
+                        continue
+                    if svc == "LEVELONE_OPTIONS":
+                        self.state.apply_ws_option_tick(
+                            key,
+                            row.get("2"),   # bid
+                            row.get("3"),   # ask
+                            row.get("4"),   # last
+                            row.get("10"),  # volatility
+                            row.get("8"),   # total volume
+                        )
+                    elif svc == "LEVELONE_EQUITIES":
+                        last_px = row.get("3")
+                        net_pct = row.get("43")
+                        if key in self.state.equities_day and net_pct is not None:
+                            self.state.equities_day[key] = float(net_pct) / 100.0
+                        elif key == "$VIX" and last_px is not None:
+                            self.state.macro_history.setdefault("VIX", []).append({
+                                "ts": datetime.now(timezone.utc).isoformat(),
+                                "value": float(last_px),
+                            })
+
+        streamer.start(_on_message)
+        self.state.status.ws_connected = True
+        self.state.status.mode = "ws_live"
+        self.state.status.error = None
+        self.state.status.backoff_s = 0.0
+
+        # Subscribe equities + macro proxies
+        eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
+        macro_syms = [m["symbol"] for m in self.state.cfg["macro_proxies"].values()]
+        all_eq = list(dict.fromkeys([*eq_syms, *macro_syms]))
+        streamer.send(streamer.level_one_equities(all_eq, "0,1,2,3,8,43"))
+        self.state.status.subscribed_equities = len(all_eq)
+
+        last_cold = 0.0
+        while not self._stop.is_set():
+            now_ts = time.time()
+            if now_ts - last_cold >= COLD_POLL_INTERVAL_S:
+                self._poll_cold_rest()
+                last_cold = now_ts
+
+            tk = self.state.active_ticker
+            spot = self.state.spots.get(tk, 21200.0)
+            sigma_day = spot * 0.20 / math.sqrt(252.0)
+            if self.state.should_resubscribe(spot, sigma_day, now_ts):
+                new_syms = self.state.select_hot_contracts(tk, spot, MAX_STREAM_CONTRACTS)
+                old_syms = self.state.subscribed_symbols
+                to_unsub = [s for s in old_syms if s not in new_syms]
+                to_add = [s for s in new_syms if s not in old_syms]
+                if to_unsub:
+                    streamer.send(streamer.level_one_options(to_unsub, "0,2,3,4,8,10", command="UNSUBS"))
+                if to_add:
+                    streamer.send(streamer.level_one_options(to_add, "0,2,3,4,8,10", command="ADD"))
+                self.state.subscribed_symbols = new_syms
+                self.state.status.subscribed_options = len(new_syms)
+                self.state.anchor_spot = spot
+                self.state.last_resub_ts = now_ts
+
+            self._stop.wait(2.0)
+
+
+WORKER = SchwabStreamWorker()

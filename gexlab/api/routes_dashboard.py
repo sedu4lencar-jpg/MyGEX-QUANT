@@ -1,0 +1,477 @@
+"""Operational Quant Dashboard FastAPI routes & WebSocket push."""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+import numpy as np
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+
+from gexlab.analytics.breadth import (
+    compute_roro_score,
+    compute_sector_breadth,
+    compute_synthetic_macro_analytics,
+    compute_tech_leadership,
+)
+from gexlab.analytics.export_tv import build_tv_export_string
+from gexlab.analytics.folego import analyze_all_timeframes
+from gexlab.core.greeks import (
+    compute_expected_move,
+    compute_exposures,
+    compute_max_pain,
+    compute_whatif_matrix,
+    find_gamma_flips,
+    nearest_gamma_flip,
+    sigma_distance,
+)
+from gexlab.core.snapshot import SNAPSHOTS
+from gexlab.core.zones import cluster_key_zones
+from gexlab.db.timeseries import get_history_db
+from gexlab.sources.schwab_stream import WORKER
+
+BRT = ZoneInfo("America/Sao_Paulo")
+router = APIRouter(tags=["dashboard"])
+
+
+def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
+    """Aggregate M1 closed candles into higher timeframe closed candles."""
+    if not m1_bars or period_min <= 1:
+        return m1_bars[:-1] if len(m1_bars) > 1 else m1_bars
+    closed = m1_bars[:-1]
+    out = []
+    for i in range(0, len(closed) - period_min + 1, period_min):
+        chunk = closed[i: i + period_min]
+        out.append({
+            "time": chunk[0]["time"],
+            "o": chunk[0]["o"],
+            "h": max(b["h"] for b in chunk),
+            "l": min(b["l"] for b in chunk),
+            "c": chunk[-1]["c"],
+        })
+    return out
+
+
+def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: str = "oi") -> dict:
+    st = WORKER.state
+    tk = ticker.upper()
+    if tk not in st.chains:
+        tk = "NDX"
+    st.active_ticker = tk
+
+    with st._lock:
+        recs = list(st.chains[tk].values())
+        spot = float(st.spots.get(tk, 21240.0))
+        nq_spot = float(st.spots.get("NQ", spot + 75.0)) if tk == "NDX" else float(st.spots.get("ES", spot + 22.0))
+        qqq_spot = float(st.spots.get("QQQ", 518.0))
+        open_px = float(st.session_open.get(tk, spot))
+        prev_close_px = float(st.prev_close.get(tk, spot))
+        ov_hi, ov_lo = st.overnight_hi_lo.get(tk, (spot * 1.003, spot * 0.997))
+        bars = list(st.candles_m1.get(tk, []))
+        eq_day = dict(st.equities_day)
+        eq_15m = dict(st.equities_15m)
+        macro_hist = {k: list(v) for k, v in st.macro_history.items()}
+        stream_status = {
+            "mode": st.status.mode,
+            "ws_connected": st.status.ws_connected,
+            "subscribed_options": st.status.subscribed_options,
+            "subscribed_equities": st.status.subscribed_equities,
+            "last_ws_msg_ts": st.status.last_ws_msg_ts,
+            "last_rest_poll_ts": st.status.last_rest_poll_ts,
+            "error": st.status.error,
+        }
+
+    # Display unit transform (NDX <-> NQ basis)
+    basis = (nq_spot - spot) if (unit.upper() in ("NQ", "ES") and tk in ("NDX", "SPX")) else 0.0
+    display_spot = round(spot + basis, 2)
+
+    alpha_vol = 0.5 if positions == "oi_vol" else 0.0
+
+    # Partition 0DTE vs <= 14DTE
+    recs_0 = [r for r in recs if r.dte == 0]
+    recs_14 = [r for r in recs if r.dte <= 14]
+    if not recs_0:
+        recs_0 = recs_14
+
+    def _to_arrays(subset):
+        K = np.array([r.strike for r in subset], dtype=float)
+        T = np.array([max(r.dte / 365.0, 0.25 / 365.0) for r in subset], dtype=float)
+        sig = np.array([r.iv for r in subset], dtype=float)
+        oi = np.array([r.oi for r in subset], dtype=float)
+        vol = np.array([r.volume for r in subset], dtype=float)
+        is_call = np.array([r.is_call for r in subset], dtype=bool)
+        return K, T, sig, oi, vol, is_call
+
+    K0, T0, sig0, oi0, vol0, ic0 = _to_arrays(recs_0)
+    K14, T14, sig14, oi14, vol14, ic14 = _to_arrays(recs_14)
+
+    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, volume=vol0, alpha_vol=alpha_vol)
+    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, volume=vol14, alpha_vol=alpha_vol)
+
+    flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, band=0.10, grid_points=200)
+    flip = nearest_gamma_flip(flips, spot)
+    mp0 = compute_max_pain(K0, oi0, ic0)
+
+    # ATM straddle & IV
+    atm_rec_c = min([r for r in recs_0 if r.is_call], key=lambda r: abs(r.strike - spot), default=None)
+    atm_rec_p = min([r for r in recs_0 if not r.is_call], key=lambda r: abs(r.strike - spot), default=None)
+    iv_atm = 0.5 * ((atm_rec_c.iv if atm_rec_c else 0.20) + (atm_rec_p.iv if atm_rec_p else 0.20))
+    c_mid = 0.5 * (atm_rec_c.bid + atm_rec_c.ask) if atm_rec_c else spot * 0.005
+    p_mid = 0.5 * (atm_rec_p.bid + atm_rec_p.ask) if atm_rec_p else spot * 0.005
+
+    sess_high = max((b["h"] for b in bars[-390:]), default=spot)
+    sess_low = min((b["l"] for b in bars[-390:]), default=spot)
+    em = compute_expected_move(spot, c_mid, p_mid, iv_atm, session_high=sess_high, session_low=sess_low)
+    sigma_day = max(em["sigma_day"], 1.0)
+
+    # Shift levels by basis for display
+    def _sh(v: float | None) -> float | None:
+        return round(v + basis, 2) if v is not None else None
+
+    cw0_d = _sh(exp0.call_wall)
+    pw0_d = _sh(exp0.put_wall)
+    cw14_d = _sh(exp14.call_wall)
+    pw14_d = _sh(exp14.put_wall)
+    flip_d = _sh(flip)
+    mp0_d = _sh(mp0)
+    gp_d = _sh(exp14.g_plus)
+    gm_d = _sh(exp14.g_minus)
+
+    live_snap = {
+        "cw_14d": cw14_d,
+        "cw_0dte": cw0_d,
+        "g_plus": gp_d,
+        "gamma_flip": flip_d,
+        "max_pain": mp0_d,
+        "g_minus": gm_d,
+        "pw_0dte": pw0_d,
+        "pw_14d": pw14_d,
+        "net_gex": round(exp14.total_net_gex, 2),
+    }
+    SNAPSHOTS.update_live(tk, live_snap)
+    pub_snap = SNAPSHOTS.get_published(tk) or live_snap
+    comparison = SNAPSHOTS.compare(tk)
+
+    # VWAP approximation on session M1 bars
+    closes = np.array([b["c"] for b in bars[-390:]], dtype=float)
+    vwap = round(float(np.mean(closes)) + basis, 2) if closes.size else display_spot
+
+    # Key Zones
+    cand_levels = {
+        "CW 14d": cw14_d,
+        "CW 0DTE": cw0_d,
+        "G+": gp_d,
+        "Gamma Flip": flip_d,
+        "Max Pain": mp0_d,
+        "G-": gm_d,
+        "PW 0DTE": pw0_d,
+        "PW 14d": pw14_d,
+        "EM +0.8σ": round(display_spot + em["em_08"], 2),
+        "EM -0.8σ": round(display_spot - em["em_08"], 2),
+        "Abertura": round(open_px + basis, 2),
+        "Fechamento D-1": round(prev_close_px + basis, 2),
+        "Máx. Overnight": round(ov_hi + basis, 2),
+        "Mín. Overnight": round(ov_lo + basis, 2),
+    }
+    zones = cluster_key_zones(
+        cand_levels,
+        display_spot,
+        sigma_day,
+        session_low=sess_low + basis,
+        session_high=sess_high + basis,
+    )
+
+    # Breadth & Risk-on / Risk-off
+    breadth = compute_sector_breadth(eq_day, eq_15m, nq_price=display_spot, cfg=st.cfg)
+    spx_pts = macro_hist.get("SPX", [])
+    spx_ret = (spx_pts[-1]["value"] / spx_pts[0]["value"] - 1.0) if len(spx_pts) >= 2 else 0.004
+    ndx_ret = (spot / prev_close_px - 1.0) if prev_close_px > 0 else 0.006
+    tech_lead = compute_tech_leadership(ndx_ret, spx_ret)
+
+    macro_15m = {k: [p["value"] for p in v[-4:]] for k, v in macro_hist.items()}
+    macro_d1 = {k: [p["value"] for p in v[-288:]] for k, v in macro_hist.items()}
+    roro = compute_roro_score(macro_15m, macro_d1)
+    synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="SPX")
+
+    # Macro direction table
+    macro_direction = []
+    for key, meta in st.cfg["macro_proxies"].items():
+        pts = [p["value"] for p in macro_hist.get(key, [])]
+        if len(pts) < 20:
+            continue
+        last_v = pts[-1]
+        c1m = (last_v / pts[-2] - 1.0) * 100.0
+        c5m = (last_v / pts[-2] - 1.0) * 100.0
+        c15m = (last_v / pts[-4] - 1.0) * 100.0
+        cd1 = (last_v / pts[0] - 1.0) * 100.0
+        beta_info = synthetic_macro["betas"].get(key, {})
+        macro_direction.append({
+            "asset": key,
+            "proxy": meta["symbol"],
+            "inverted": meta["invert"],
+            "last": round(last_v, 3),
+            "m1_pct": round(c1m, 2),
+            "m5_pct": round(c5m, 2),
+            "m15_pct": round(c15m, 2),
+            "d1_pct": round(cd1, 2),
+            "beta_spx": beta_info.get("beta", 0.0),
+            "corr_spx": beta_info.get("corr", 0.0),
+            "is_negative_beta": beta_info.get("is_negative_beta", False),
+        })
+
+    # GEX by strike +-5%
+    lo_5, hi_5 = spot * 0.95, spot * 1.05
+    gex_by_strike = [
+        {
+            "strike": round(float(k) + basis, 2),
+            "call_gex": round(float(cg), 2),
+            "put_gex": round(float(pg), 2),
+            "net_gex": round(float(ng), 2),
+            "delta_vol": round(sum(r.delta_volume for r in recs_14 if abs(r.strike - k) < 1e-6), 1),
+        }
+        for k, cg, pg, ng in zip(exp14.strikes, exp14.call_gex, exp14.put_gex, exp14.net_gex)
+        if lo_5 <= k <= hi_5
+    ]
+
+    # Secondary asset equivalent if applicable
+    secondary_conv = None
+    for sec_name, sec_cfg in st.cfg.get("secondary_assets", {}).items():
+        if sec_cfg["etf"] == tk:
+            secondary_conv = {
+                "asset": sec_name,
+                "label": sec_cfg["label"],
+                "ratio": sec_cfg["ratio"],
+                "equiv_price": round(spot * sec_cfg["ratio"], 2),
+            }
+
+    regime_label = "+GAMMA" if exp14.total_net_gex >= 0 else "-GAMMA"
+    flip_dist_live = round(display_spot - flip_d, 2) if flip_d is not None else None
+    flip_pub = pub_snap.get("gamma_flip")
+    flip_dist_pub = round(display_spot - flip_pub, 2) if flip_pub is not None else None
+
+    # Shifted M1 bars for chart
+    chart_bars = [
+        {
+            "time": b["time"],
+            "open": round(b["o"] + basis, 2),
+            "high": round(b["h"] + basis, 2),
+            "low": round(b["l"] + basis, 2),
+            "close": round(b["c"] + basis, 2),
+        }
+        for b in bars
+    ]
+
+    # Persist 1m snapshot occasionally (throttle to avoid DB bloat on every poll)
+    now_utc = datetime.now(timezone.utc)
+    if now_utc.second < 5:
+        try:
+            get_history_db().insert_snapshot(
+                timestamp=now_utc.isoformat(),
+                ticker=tk,
+                spot=display_spot,
+                iv_atm=round(iv_atm, 4),
+                net_gex=round(exp14.total_net_gex, 2),
+                net_vex=round(exp14.total_net_vex, 2),
+                net_cex=round(exp14.total_net_cex, 2),
+                gamma_flip=flip_d,
+                cw_0dte=cw0_d,
+                pw_0dte=pw0_d,
+                roro_score=roro["score"],
+            )
+        except Exception:
+            pass
+
+    ratio_nq = round(display_spot / qqq_spot, 4) if qqq_spot > 0 else 41.0
+
+    return {
+        "timestamp": now_utc.isoformat(),
+        "ticker": tk,
+        "unit": unit.upper(),
+        "basis": round(basis, 2),
+        "stream": stream_status,
+        "kpis": {
+            "spot": display_spot,
+            "vwap": vwap,
+            "regime": regime_label,
+            "net_gex": round(exp14.total_net_gex, 2),
+            "net_vex": round(exp14.total_net_vex, 2),
+            "net_cex": round(exp14.total_net_cex, 2),
+            "flip_live": flip_d,
+            "flip_pub": flip_pub,
+            "flip_dist_live": flip_dist_live,
+            "flip_dist_pub": flip_dist_pub,
+            "macro_bias": {
+                "m1": roro["regime"],
+                "m5": roro["regime"],
+                "m15": roro["regime"],
+            },
+            "roro": roro,
+            "tech_leadership_pp": tech_lead,
+        },
+        "levels": {
+            "cw_14d": cw14_d,
+            "cw_0dte": cw0_d,
+            "g_plus": gp_d,
+            "gamma_flip": flip_d,
+            "max_pain": mp0_d,
+            "g_minus": gm_d,
+            "pw_0dte": pw0_d,
+            "pw_14d": pw14_d,
+            "qqq_spot": round(qqq_spot, 2),
+            "ratio_nq_chain": ratio_nq,
+        },
+        "day_map": {
+            "open": round(open_px + basis, 2),
+            "prev_close": round(prev_close_px + basis, 2),
+            "from_open_pts": round(display_spot - (open_px + basis), 2),
+            "from_open_pct": round(((display_spot / (open_px + basis)) - 1.0) * 100.0, 2) if (open_px + basis) > 0 else 0.0,
+            "em_08": em["em_08"],
+            "sigma_day": em["sigma_day"],
+            "em_covered_pct": em["em_covered_pct"],
+            "straddle_remaining": em["straddle"],
+            "overnight_high": round(ov_hi + basis, 2),
+            "overnight_low": round(ov_lo + basis, 2),
+            "flip_pub": flip_pub,
+            "flip_live": flip_d,
+            "flip_sigma": round(sigma_distance(flip_d, display_spot, sigma_day), 2) if flip_d is not None else 0.0,
+        },
+        "zones": zones,
+        "comparison": comparison,
+        "published_label": pub_snap.get("frozen_label", "OFICIAL (11:25)"),
+        "breadth": breadth,
+        "macro_direction": macro_direction,
+        "synthetic_macro": synthetic_macro,
+        "gex_by_strike": gex_by_strike,
+        "candles_m1": chart_bars,
+        "secondary_conversion": secondary_conv,
+    }
+
+
+@router.get("/api/dashboard/state")
+def dashboard_state(
+    ticker: str = Query("NDX"),
+    unit: str = Query("NDX"),
+    positions: str = Query("oi", pattern="^(oi|oi_vol)$"),
+):
+    return _build_dashboard_state(ticker=ticker, unit=unit, positions=positions)
+
+
+@router.get("/api/dashboard/sparklines")
+def dashboard_sparklines(window: str = Query("4h", pattern="^(1h|4h|24h)$")):
+    n_pts = {"1h": 12, "4h": 48, "24h": 288}[window]
+    st = WORKER.state
+    with st._lock:
+        out = {}
+        for key, meta in st.cfg["macro_proxies"].items():
+            pts = st.macro_history.get(key, [])[-n_pts:]
+            out[key] = {
+                "label": meta["label"],
+                "proxy": meta["symbol"],
+                "invert": meta["invert"],
+                "points": pts,
+                "last": pts[-1]["value"] if pts else None,
+                "change_pct": round((pts[-1]["value"] / pts[0]["value"] - 1.0) * 100.0, 2) if len(pts) >= 2 else 0.0,
+            }
+    return {"window": window, "series": out}
+
+
+@router.get("/api/dashboard/folego")
+def dashboard_folego(ticker: str = Query("NDX")):
+    st = WORKER.state
+    tk = ticker.upper()
+    with st._lock:
+        bars = list(st.candles_m1.get(tk, st.candles_m1.get("NDX", [])))
+    by_tf = {
+        "5m": _aggregate_candles(bars, 5),
+        "15m": _aggregate_candles(bars, 15),
+        "1h": _aggregate_candles(bars, 60),
+        "4h": _aggregate_candles(bars, 240),
+    }
+    return {"ticker": tk, "rows": analyze_all_timeframes(by_tf)}
+
+
+@router.get("/api/dashboard/whatif")
+def dashboard_whatif(ticker: str = Query("NDX")):
+    st = WORKER.state
+    tk = ticker.upper()
+    with st._lock:
+        recs = [r for r in st.chains.get(tk, st.chains["NDX"]).values() if r.dte <= 14]
+        spot = float(st.spots.get(tk, 21240.0))
+    K = np.array([r.strike for r in recs], dtype=float)
+    T = np.array([max(r.dte / 365.0, 0.25 / 365.0) for r in recs], dtype=float)
+    sig = np.array([r.iv for r in recs], dtype=float)
+    oi = np.array([r.oi for r in recs], dtype=float)
+    ic = np.array([r.is_call for r in recs], dtype=bool)
+    return {"ticker": tk, "spot": spot, **compute_whatif_matrix(spot, K, T, sig, oi, ic)}
+
+
+@router.get("/api/dashboard/export-tv")
+def dashboard_export_tv(ticker: str = Query("NDX"), unit: str = Query("NQ")):
+    state = _build_dashboard_state(ticker=ticker, unit=unit)
+    lv = state["levels"]
+    today_brt = datetime.now(BRT).date()
+    tv_str = build_tv_export_string(
+        today_brt,
+        cw14=lv["cw_14d"],
+        cw0=lv["cw_0dte"],
+        mp0=lv["max_pain"],
+        pw0=lv["pw_0dte"],
+        pw14=lv["pw_14d"],
+        flip=lv["gamma_flip"],
+        gp=lv["g_plus"],
+        gm=lv["g_minus"],
+        pw=lv["pw_0dte"],
+    )
+    return {"ticker": ticker.upper(), "unit": unit.upper(), "export_string": tv_str}
+
+
+class FreezeBody(BaseModel):
+    ticker: str = "NDX"
+    unit: str = "NDX"
+    label: str = "MANUAL"
+
+
+@router.post("/api/dashboard/snapshot/freeze")
+def dashboard_freeze(body: FreezeBody):
+    state = _build_dashboard_state(ticker=body.ticker, unit=body.unit)
+    lv = state["levels"]
+    payload = {
+        "cw_14d": lv["cw_14d"],
+        "cw_0dte": lv["cw_0dte"],
+        "g_plus": lv["g_plus"],
+        "gamma_flip": lv["gamma_flip"],
+        "max_pain": lv["max_pain"],
+        "g_minus": lv["g_minus"],
+        "pw_0dte": lv["pw_0dte"],
+        "pw_14d": lv["pw_14d"],
+        "net_gex": state["kpis"]["net_gex"],
+    }
+    frozen = SNAPSHOTS.freeze(body.ticker, payload, label=body.label)
+    return {"ok": True, "published": frozen, "comparison": SNAPSHOTS.compare(body.ticker)}
+
+
+@router.get("/api/dashboard/history")
+def dashboard_history(
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    ticker: str | None = Query(None),
+):
+    rows = get_history_db().get_history(date, ticker)
+    events = get_history_db().get_macro_events()
+    return {"date": date, "ticker": ticker, "snapshots": rows, "macro_events": events}
+
+
+@router.websocket("/ws/dashboard")
+async def dashboard_ws(websocket: WebSocket):
+    await websocket.accept()
+    ticker = websocket.query_params.get("ticker", "NDX")
+    unit = websocket.query_params.get("unit", "NDX")
+    try:
+        while True:
+            payload = _build_dashboard_state(ticker=ticker, unit=unit)
+            await websocket.send_text(json.dumps(payload))
+            await asyncio.sleep(2.5)
+    except WebSocketDisconnect:
+        return

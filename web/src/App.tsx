@@ -6,9 +6,11 @@ import { SourcesBadge, SourcesBanner, SourcesDrawer, useOpenSourcesEvent } from 
 import type { DataSources } from "./api/types";
 import { useAsync, useHashRoute } from "./lib/hooks";
 import LiveMap from "./screens/LiveMap";
+import PainelOperacional from "./screens/PainelOperacional";
 
 const NAV = [
   { path: "/live", label: "Live map" },
+  { path: "/painel", label: "Painel Operacional" },
 ];
 
 const PRESENT_KEY = "gexlab.present";
@@ -168,6 +170,7 @@ export default function App() {
               />
               <Boundary resetKey={route}>
                 {route === "/live" && !awaitingDefault && <LiveMap key="live" initialTicker={ticker} onTicker={setTicker} />}
+                {route === "/painel" && <PainelOperacional key="painel" />}
               </Boundary>
             </main>
 

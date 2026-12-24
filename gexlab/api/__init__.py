@@ -27,7 +27,12 @@ log = logging.getLogger("gexlab.api")
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     update_check.start_background_check()      # at most once a day, silent offline, GEXLAB_NO_UPDATE_CHECK=1 skips it
-    yield
+    from gexlab.sources.schwab_stream import WORKER
+    WORKER.start()
+    try:
+        yield
+    finally:
+        WORKER.stop()
 
 
 app = FastAPI(title="Edge GEX Lab", version=config.MODEL_VERSION, lifespan=_lifespan)
@@ -190,6 +195,9 @@ try:   # trade guidance (gexlab/guidance); optional, must never take down the co
     app.include_router(_guidance_router)
 except Exception as _e:  # noqa: BLE001
     log.warning("guidance router not loaded: %s", _e)
+
+from gexlab.api.routes_dashboard import router as _dashboard_router
+app.include_router(_dashboard_router)
 
 _dist = config.ROOT / "web" / "dist"
 if _dist.is_dir():

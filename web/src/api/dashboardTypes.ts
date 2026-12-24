@@ -1,0 +1,204 @@
+export interface DashboardState {
+  timestamp: string;
+  ticker: string;
+  unit: string;
+  basis: number;
+  stream: {
+    mode: "ws_live" | "rest_fallback" | "demo";
+    ws_connected: boolean;
+    subscribed_options: number;
+    subscribed_equities: number;
+    last_ws_msg_ts: string | null;
+    last_rest_poll_ts: string | null;
+    error: string | null;
+  };
+  kpis: {
+    spot: number;
+    vwap: number;
+    regime: "+GAMMA" | "-GAMMA";
+    net_gex: number;
+    net_vex: number;
+    net_cex: number;
+    flip_live: number | null;
+    flip_pub: number | null;
+    flip_dist_live: number | null;
+    flip_dist_pub: number | null;
+    macro_bias: { m1: string; m5: string; m15: string };
+    roro: {
+      score: number;
+      min_score: number;
+      max_score: number;
+      regime: string;
+      contributions: Array<{
+        asset: string;
+        label: string;
+        sign: number;
+        z_15m: number;
+        z_d1: number;
+        contribution: number;
+      }>;
+    };
+    tech_leadership_pp: number;
+  };
+  levels: {
+    cw_14d: number | null;
+    cw_0dte: number | null;
+    g_plus: number | null;
+    gamma_flip: number | null;
+    max_pain: number | null;
+    g_minus: number | null;
+    pw_0dte: number | null;
+    pw_14d: number | null;
+    qqq_spot: number;
+    ratio_nq_chain: number;
+  };
+  day_map: {
+    open: number;
+    prev_close: number;
+    from_open_pts: number;
+    from_open_pct: number;
+    em_08: number;
+    sigma_day: number;
+    em_covered_pct: number;
+    straddle_remaining: number;
+    overnight_high: number;
+    overnight_low: number;
+    flip_pub: number | null;
+    flip_live: number | null;
+    flip_sigma: number;
+  };
+  zones: {
+    ACIMA: KeyZoneItem[];
+    NO_PRECO: KeyZoneItem[];
+    ABAIXO: KeyZoneItem[];
+  };
+  comparison: Array<{
+    key: string;
+    label: string;
+    published: number | null;
+    live: number | null;
+    delta: number | null;
+  }>;
+  published_label: string;
+  breadth: {
+    sectors: Array<{
+      sector: string;
+      weight_pct: number;
+      day_pct: number;
+      m15_pct: number;
+      pts_nq: number;
+    }>;
+    total_pts_nq: number;
+    coverage_weight_pct: number;
+    heatmap: Array<{
+      ticker: string;
+      sector: string;
+      weight: number;
+      change_pct: number;
+    }>;
+    megacaps: {
+      up: number;
+      down: number;
+      items: Array<{ ticker: string; change_pct: number }>;
+    };
+  };
+  macro_direction: Array<{
+    asset: string;
+    proxy: string;
+    inverted: boolean;
+    last: number;
+    m1_pct: number;
+    m5_pct: number;
+    m15_pct: number;
+    d1_pct: number;
+    beta_spx?: number;
+    corr_spx?: number;
+    is_negative_beta?: boolean;
+  }>;
+  synthetic_macro?: {
+    benchmark: string;
+    negative_beta_assets: string[];
+    synthetic_composite_z: number;
+    covariance: {
+      assets: string[];
+      min_var_weights: Record<string, number>;
+    };
+  };
+  gex_by_strike: Array<{
+    strike: number;
+    call_gex: number;
+    put_gex: number;
+    net_gex: number;
+    delta_vol: number;
+  }>;
+  candles_m1: Array<{
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  }>;
+  secondary_conversion: {
+    asset: string;
+    label: string;
+    ratio: number;
+    equiv_price: number;
+  } | null;
+}
+
+export interface KeyZoneItem {
+  min_price: number;
+  max_price: number;
+  center: number;
+  score: number;
+  factors: string[];
+  distance_pts: number;
+  distance_sigma: number;
+  status: "testando" | "intacta" | "rompida";
+  bucket: "ACIMA" | "NO_PRECO" | "ABAIXO";
+}
+
+export interface SparklineSeries {
+  window: "1h" | "4h" | "24h";
+  series: Record<
+    string,
+    {
+      label: string;
+      proxy: string;
+      invert: boolean;
+      points: Array<{ ts: string; value: number }>;
+      last: number | null;
+      change_pct: number;
+    }
+  >;
+}
+
+export interface FolegoResponse {
+  ticker: string;
+  rows: Array<{
+    timeframe: string;
+    candles: number;
+    status: "com fôlego" | "perdendo fôlego" | "cansado";
+    phrase: string;
+    rsi: number;
+    badges: Record<"DIV" | "RSI" | "MACD" | "ADX" | "ER" | "ESTIC", boolean>;
+    active_count: number;
+    new_extreme_6c_pct: number;
+  }>;
+}
+
+export interface WhatIfResponse {
+  ticker: string;
+  spot: number;
+  spot_shocks_pct: number[];
+  iv_shocks_pts: number[];
+  matrix: Array<
+    Array<{
+      spot_shock_pct: number;
+      iv_shock_pts: number;
+      spot: number;
+      net_gex: number;
+      net_dex: number;
+    }>
+  >;
+}

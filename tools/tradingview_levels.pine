@@ -1,0 +1,44 @@
+//@version=5
+indicator("Edge-GEX-Lab Operational Levels", overlay=true, max_lines_count=20, max_labels_count=20)
+
+// Paste the string copied from "Copiar p/ TradingView" in Painel Operacional
+// Format: NQ_MAP=YYYY-MM-DD;CW14:...;CW0:...;MP0:...;PW0:...;PW14:...;FLIP:...;GP:...;PW:...
+mapInput = input.string("NQ_MAP=2026-12-24;CW14:21600;CW0:21450;MP0:21250;PW0:21050;PW14:20900;FLIP:21200;GP:21450;PW:21050", "NQ_MAP String")
+showLabels = input.bool(true, "Mostrar rótulos")
+
+f_parseLevel(string src, string key) =>
+    float result = na
+    parts = str.split(src, ";")
+    for i = 0 to array.size(parts) - 1
+        item = array.get(parts, i)
+        kv = str.split(item, ":")
+        if array.size(kv) == 2 and array.get(kv, 0) == key
+            valStr = array.get(kv, 1)
+            if valStr != "NA"
+                result := str.tonumber(valStr)
+    result
+
+cw14 = f_parseLevel(mapInput, "CW14")
+cw0  = f_parseLevel(mapInput, "CW0")
+mp0  = f_parseLevel(mapInput, "MP0")
+pw0  = f_parseLevel(mapInput, "PW0")
+pw14 = f_parseLevel(mapInput, "PW14")
+flip = f_parseLevel(mapInput, "FLIP")
+gp   = f_parseLevel(mapInput, "GP")
+pw   = f_parseLevel(mapInput, "PW")
+
+f_drawHLine(float lvl, string txt, color col, lineStyle) =>
+    if barstate.islast and not na(lvl)
+        l = line.new(bar_index - 80, lvl, bar_index + 10, lvl, color=col, width=2, style=lineStyle, extend=extend.right)
+        if showLabels
+            label.new(bar_index + 2, lvl, txt + " (" + str.tostring(lvl, format.mintick) + ")", color=color.new(col, 80), textcolor=col, style=label.style_label_left, size=size.small)
+
+f_drawHLine(cw14, "CW 14d", color.new(#22c55e, 0), line.style_dashed)
+f_drawHLine(cw0,  "CW 0DTE", color.new(#10b981, 0), line.style_solid)
+f_drawHLine(gp,   "G+", color.new(#38bdf8, 0), line.style_dotted)
+f_drawHLine(flip, "GAMMA FLIP", color.new(#f59e0b, 0), line.style_solid)
+f_drawHLine(mp0,  "Max Pain", color.new(#a855f7, 0), line.style_dotted)
+f_drawHLine(pw0,  "PW 0DTE", color.new(#ef4444, 0), line.style_solid)
+f_drawHLine(pw14, "PW 14d", color.new(#dc2626, 0), line.style_dashed)
+if na(pw0) and not na(pw)
+    f_drawHLine(pw, "PW", color.new(#ef4444, 0), line.style_solid)

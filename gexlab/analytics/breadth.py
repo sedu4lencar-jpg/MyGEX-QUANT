@@ -1,0 +1,326 @@
+"""Nasdaq 100 Sector Breadth, Tech Leadership, Covariance/Beta Analytics,
+Synthetic Composite Indices, and Risk-On / Risk-Off Scoring.
+
+All statistical estimators (sample covariance, Pearson correlation, OLS beta,
+negative-beta hedge sensitivity, R-squared, and minimum-variance synthetic index
+weights) are computed from scratch with Bessel's correction (ddof=1).
+
+Academic References:
+- Markowitz, H. (1952). Portfolio Selection. Journal of Finance, 7(1), 77-91.
+- Sharpe, W. F. (1964). Capital Asset Prices: A Theory of Market Equilibrium
+  under Conditions of Risk. Journal of Finance, 19(3), 425-442.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Mapping, Sequence
+
+import numpy as np
+
+from gexlab import config
+
+WEIGHTS_PATH = Path(config.ROOT) / "gexlab" / "data" / "ndx_weights.json"
+
+
+def load_ndx_config(path: Path | None = None) -> dict:
+    p = path or WEIGHTS_PATH
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+# ------------------------------------------------------------------
+# Rigorous Statistical Estimators (from scratch, Bessel ddof=1)
+# ------------------------------------------------------------------
+
+def log_returns(prices: Sequence[float]) -> np.ndarray:
+    """Compute log-returns r_t = ln(P_t / P_{t-1}) from a price series."""
+    arr = np.asarray(prices, dtype=float)
+    if arr.size < 2:
+        return np.array([], dtype=float)
+    safe = np.maximum(arr, 1e-12)
+    return np.diff(np.log(safe))
+
+
+def sample_covariance(x: Sequence[float], y: Sequence[float]) -> float:
+    """Unbiased sample covariance Cov(X, Y) = sum((x - xbar)*(y - ybar)) / (N - 1)."""
+    xa = np.asarray(x, dtype=float)
+    ya = np.asarray(y, dtype=float)
+    n = min(xa.size, ya.size)
+    if n < 2:
+        return 0.0
+    xa = xa[-n:]
+    ya = ya[-n:]
+    dx = xa - float(np.mean(xa))
+    dy = ya - float(np.mean(ya))
+    return float(np.sum(dx * dy) / (n - 1))
+
+
+def sample_variance(x: Sequence[float]) -> float:
+    """Unbiased sample variance Var(X) = sum((x - xbar)^2) / (N - 1)."""
+    return sample_covariance(x, x)
+
+
+def ols_beta_stats(asset_returns: Sequence[float], market_returns: Sequence[float]) -> dict:
+    """Compute OLS Beta = Cov(r_i, r_m) / Var(r_m), alpha, correlation rho, and R^2.
+
+    Explicitly flags negative-beta assets (beta < 0) used as macro/tail hedges.
+    """
+    ra = np.asarray(asset_returns, dtype=float)
+    rm = np.asarray(market_returns, dtype=float)
+    n = min(ra.size, rm.size)
+    if n < 3:
+        return {
+            "beta": 0.0,
+            "alpha": 0.0,
+            "corr": 0.0,
+            "r_squared": 0.0,
+            "cov": 0.0,
+            "var_m": 0.0,
+            "is_negative_beta": False,
+        }
+    ra = ra[-n:]
+    rm = rm[-n:]
+    cov_am = sample_covariance(ra, rm)
+    var_m = sample_variance(rm)
+    var_a = sample_variance(ra)
+
+    beta = cov_am / var_m if var_m > 1e-18 else 0.0
+    alpha = float(np.mean(ra)) - beta * float(np.mean(rm))
+    denom = float(np.sqrt(max(var_a * var_m, 0.0)))
+    corr = float(np.clip(cov_am / denom, -1.0, 1.0)) if denom > 1e-18 else 0.0
+    r_sq = corr * corr
+
+    return {
+        "beta": round(float(beta), 4),
+        "alpha": round(float(alpha), 6),
+        "corr": round(float(corr), 4),
+        "r_squared": round(float(r_sq), 4),
+        "cov": float(cov_am),
+        "var_m": float(var_m),
+        "is_negative_beta": bool(beta < -0.05),
+    }
+
+
+def covariance_matrix_and_minvar(return_series: Mapping[str, Sequence[float]]) -> dict:
+    """Build the N x N sample covariance matrix Sigma and compute Markowitz
+    Global Minimum Variance (GMV) synthetic index weights:
+        w* = Sigma^{-1} 1 / (1^T Sigma^{-1} 1)
+    using Tikhonov ridge regularization if Sigma is near-singular.
+    """
+    keys = list(return_series.keys())
+    if not keys:
+        return {"assets": [], "cov_matrix": [], "corr_matrix": [], "min_var_weights": {}}
+    min_len = min(len(return_series[k]) for k in keys)
+    if min_len < 3:
+        eq_w = round(1.0 / len(keys), 4)
+        return {
+            "assets": keys,
+            "cov_matrix": [],
+            "corr_matrix": [],
+            "min_var_weights": {k: eq_w for k in keys},
+        }
+
+    mat = np.vstack([np.asarray(return_series[k][-min_len:], dtype=float) for k in keys])  # (N, T)
+    centered = mat - np.mean(mat, axis=1, keepdims=True)
+    cov = (centered @ centered.T) / float(min_len - 1)
+
+    stds = np.sqrt(np.maximum(np.diag(cov), 1e-18))
+    corr = cov / np.outer(stds, stds)
+    corr = np.clip(corr, -1.0, 1.0)
+
+    n = len(keys)
+    ridge = np.eye(n) * max(float(np.mean(np.diag(cov))) * 1e-4, 1e-10)
+    inv_cov = np.linalg.pinv(cov + ridge)
+    ones = np.ones(n, dtype=float)
+    raw_w = inv_cov @ ones
+    denom = float(ones @ raw_w)
+    w = raw_w / denom if abs(denom) > 1e-12 else ones / n
+
+    return {
+        "assets": keys,
+        "cov_matrix": [[round(float(x), 8) for x in row] for row in cov],
+        "corr_matrix": [[round(float(x), 4) for x in row] for row in corr],
+        "min_var_weights": {k: round(float(wi), 4) for k, wi in zip(keys, w)},
+    }
+
+
+def compute_synthetic_macro_analytics(
+    macro_price_series: Mapping[str, Sequence[float]],
+    benchmark_key: str = "SPX",
+) -> dict:
+    """Compute synthetic macro index analytics from raw price series:
+    - Log-returns for each macro factor (SPX, VIX, DXY, US02, US10, USDJPY)
+    - OLS Beta, Negative-Beta detection, Correlation, and R^2 vs benchmark
+    - Covariance/Correlation matrix and GMV synthetic hedge weights
+    - Synthetic Risk-Factor Composite Index (beta-weighted standardized return)
+    """
+    rets: dict[str, np.ndarray] = {}
+    for k, px in macro_price_series.items():
+        r = log_returns(px)
+        if r.size >= 3:
+            rets[k] = r
+
+    bench_r = rets.get(benchmark_key, np.array([], dtype=float))
+    betas: dict[str, dict] = {}
+    for k, r in rets.items():
+        betas[k] = ols_beta_stats(r, bench_r) if bench_r.size >= 3 else ols_beta_stats(r, r)
+
+    cov_info = covariance_matrix_and_minvar(rets)
+
+    # Synthetic Beta-Adjusted Macro Composite Index (positive = risk-on pressure)
+    composite_val = 0.0
+    for k, st in betas.items():
+        if k == benchmark_key:
+            continue
+        r = rets[k]
+        std_k = float(np.std(r, ddof=1)) if r.size > 1 else 0.0
+        z_last = float(r[-1] / std_k) if std_k > 1e-12 else 0.0
+        sign = 1.0 if st["beta"] >= 0 else -1.0
+        composite_val += sign * abs(st["corr"]) * z_last
+
+    return {
+        "benchmark": benchmark_key,
+        "betas": betas,
+        "negative_beta_assets": [k for k, v in betas.items() if v["is_negative_beta"]],
+        "synthetic_composite_z": round(float(composite_val), 3),
+        "covariance": cov_info,
+    }
+
+
+# ------------------------------------------------------------------
+# Sector Breadth, Tech Leadership & Risk-On / Risk-Off
+# ------------------------------------------------------------------
+
+def compute_sector_breadth(
+    returns_day: Mapping[str, float],
+    returns_15m: Mapping[str, float],
+    nq_price: float,
+    cfg: dict | None = None,
+) -> dict:
+    """Compute weighted sector returns (day and 15m) and PTS_NQ contribution:
+    r_sector = sum(w_j * r_j) / sum(w_j)
+    PTS_NQ_sector = P_NQ * r_sector * W_sector
+    """
+    cfg = cfg or load_ndx_config()
+    sectors_cfg: dict[str, dict[str, float]] = cfg["sectors"]
+
+    sectors_out = []
+    total_pts = 0.0
+    total_weight_pct = sum(sum(tickers.values()) for tickers in sectors_cfg.values())
+
+    for sector_name, ticker_weights in sectors_cfg.items():
+        w_sum = sum(ticker_weights.values())
+        if w_sum <= 0:
+            continue
+        r_day = sum(w * float(returns_day.get(t, 0.0)) for t, w in ticker_weights.items()) / w_sum
+        r_15m = sum(w * float(returns_15m.get(t, 0.0)) for t, w in ticker_weights.items()) / w_sum
+        w_sector_frac = w_sum / 100.0
+        pts_nq = float(nq_price) * r_day * w_sector_frac
+        total_pts += pts_nq
+        sectors_out.append({
+            "sector": sector_name,
+            "weight_pct": round(w_sum, 2),
+            "day_pct": round(r_day * 100.0, 2),
+            "m15_pct": round(r_15m * 100.0, 2),
+            "pts_nq": round(pts_nq, 2),
+        })
+
+    heatmap_items = []
+    for sector_name, ticker_weights in sectors_cfg.items():
+        for ticker, w in ticker_weights.items():
+            heatmap_items.append({
+                "ticker": ticker,
+                "sector": sector_name,
+                "weight": w,
+                "change_pct": round(float(returns_day.get(ticker, 0.0)) * 100.0, 2),
+            })
+
+    megacaps_list = cfg.get("megacaps", [])
+    megacaps = []
+    up_count = 0
+    down_count = 0
+    for t in megacaps_list:
+        chg = round(float(returns_day.get(t, 0.0)) * 100.0, 2)
+        if chg >= 0:
+            up_count += 1
+        else:
+            down_count += 1
+        megacaps.append({"ticker": t, "change_pct": chg})
+
+    return {
+        "sectors": sectors_out,
+        "total_pts_nq": round(total_pts, 2),
+        "coverage_weight_pct": round(total_weight_pct, 2),
+        "heatmap": heatmap_items,
+        "megacaps": {
+            "up": up_count,
+            "down": down_count,
+            "items": megacaps,
+        },
+    }
+
+
+def compute_tech_leadership(ndx_return: float, spx_return: float) -> float:
+    """Tech Leadership spread in percentage points: (r_NDX - r_SPX) * 100."""
+    return round((float(ndx_return) - float(spx_return)) * 100.0, 2)
+
+
+def _zscore_last(series: list[float]) -> float:
+    if len(series) < 2:
+        return 0.0
+    arr = np.asarray(series, dtype=float)
+    std = float(np.std(arr, ddof=1))
+    if std <= 1e-9:
+        return 0.0
+    return float((arr[-1] - np.mean(arr)) / std)
+
+
+def compute_roro_score(
+    macro_series_15m: Mapping[str, list[float]],
+    macro_series_d1: Mapping[str, list[float]],
+) -> dict:
+    """Compute Risk-on / Risk-off integer score from normalized 15m + D1 z-scores of:
+      - SPX (+)
+      - VIX (-)
+      - USDJPY (+)
+      - US10 (-)
+      - DXY (-)
+    """
+    specs = [
+        ("SPX", "S&P 500", 1),
+        ("VIX", "VIX", -1),
+        ("USDJPY", "USD/JPY", 1),
+        ("US10", "T-Note 10Y", -1),
+        ("DXY", "DXY", -1),
+    ]
+    contributions = []
+    total = 0
+    for key, label, sign in specs:
+        z_15m = _zscore_last(list(macro_series_15m.get(key, [])))
+        z_d1 = _zscore_last(list(macro_series_d1.get(key, [])))
+        combined = sign * (0.6 * z_15m + 0.4 * z_d1)
+        contrib = int(np.clip(np.round(combined), -2, 2))
+        total += contrib
+        contributions.append({
+            "asset": key,
+            "label": label,
+            "sign": sign,
+            "z_15m": round(z_15m, 2),
+            "z_d1": round(z_d1, 2),
+            "contribution": contrib,
+        })
+
+    if total <= -2:
+        regime = "Risk-off"
+    elif total >= 2:
+        regime = "Risk-on"
+    else:
+        regime = "Neutro"
+
+    return {
+        "score": total,
+        "min_score": -10,
+        "max_score": 10,
+        "regime": regime,
+        "contributions": contributions,
+    }

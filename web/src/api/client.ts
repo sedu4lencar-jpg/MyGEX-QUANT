@@ -17,6 +17,12 @@ import type {
   TosScript,
   UpdateInfo,
 } from "./types";
+import type {
+  DashboardState,
+  FolegoResponse,
+  SparklineSeries,
+  WhatIfResponse,
+} from "./dashboardTypes";
 
 // VITE_MOCK=1 (npm run dev:mock) answers every call from src/mocks with synthetic data.
 export const MOCK = import.meta.env.VITE_MOCK === "1";
@@ -94,4 +100,16 @@ export const api = {
   tos: (ticker: string, target: "index" | "futures") => http<TosScript>(`/api/tos?${q({ ticker, target })}`),
   heatmap: (ticker: string, view: HeatView, positions: HeatPositions, expiries: string[], range: number) =>
     http<HeatMap>(`/api/heatmap?${q({ ticker, view, positions, expiries: expiries.join(","), range })}`),
+  dashboardState: (ticker: string, unit = "NDX", positions: HeatPositions = "oi") =>
+    http<DashboardState>(`/api/dashboard/state?${q({ ticker, unit, positions })}`),
+  dashboardSparklines: (window: "1h" | "4h" | "24h" = "4h") =>
+    http<SparklineSeries>(`/api/dashboard/sparklines?${q({ window })}`),
+  dashboardFolego: (ticker: string) =>
+    http<FolegoResponse>(`/api/dashboard/folego?${q({ ticker })}`),
+  dashboardWhatIf: (ticker: string) =>
+    http<WhatIfResponse>(`/api/dashboard/whatif?${q({ ticker })}`),
+  dashboardExportTv: (ticker: string, unit = "NQ") =>
+    http<{ ticker: string; unit: string; export_string: string }>(`/api/dashboard/export-tv?${q({ ticker, unit })}`),
+  dashboardFreeze: (ticker: string, unit = "NDX") =>
+    http<{ ok: boolean }>("/api/dashboard/snapshot/freeze", { method: "POST", body: JSON.stringify({ ticker, unit }) }),
 };
