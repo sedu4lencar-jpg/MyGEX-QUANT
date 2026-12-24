@@ -83,20 +83,22 @@ export default function PainelOperacional({
   const [state, setState] = useState<DashboardState | null>(null);
   const [sparklines, setSparklines] = useState<SparklineSeries | null>(null);
   const [folego, setFolego] = useState<FolegoResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
-    try {
-      const [st, sp, fol] = await Promise.all([
-        api.dashboardState(ticker, unit, "oi"),
-        api.dashboardSparklines(sparkWin),
-        api.dashboardFolego(ticker),
-      ]);
-      setState(st);
-      setSparklines(sp);
-      setFolego(fol);
-    } catch {
-      /* handled by empty state */
+    const [rSt, rSp, rFol] = await Promise.allSettled([
+      api.dashboardState(ticker, unit, "oi"),
+      api.dashboardSparklines(sparkWin),
+      api.dashboardFolego(ticker),
+    ]);
+    if (rSt.status === "fulfilled") {
+      setState(rSt.value);
+      setLoadError(null);
+    } else {
+      setLoadError(rSt.reason instanceof Error ? rSt.reason.message : String(rSt.reason ?? "Falha ao carregar painel"));
     }
+    if (rSp.status === "fulfilled") setSparklines(rSp.value);
+    if (rFol.status === "fulfilled") setFolego(rFol.value);
   }, [ticker, unit, sparkWin]);
 
   useEffect(() => {
@@ -293,8 +295,13 @@ export default function PainelOperacional({
         </div>
 
         {!state ? (
-          <div className="op-card" style={{ padding: 32, textAlign: "center" }}>
-            Carregando Painel Operacional...
+          <div className="op-card" style={{ padding: 32, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+            <div>{loadError ? `Erro ao carregar Painel Operacional: ${loadError}` : "Carregando Painel Operacional..."}</div>
+            {loadError && (
+              <button type="button" className="op-btn primary" onClick={() => void loadAll()}>
+                Tentar novamente
+              </button>
+            )}
           </div>
         ) : (
           <>

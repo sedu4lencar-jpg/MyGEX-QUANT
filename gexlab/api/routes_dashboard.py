@@ -71,7 +71,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     from gexlab.engine.calendar import NY, time_to_expiry
 
     st = WORKER.state
-    if config.is_demo() and not st.candles_m1:
+    if config.is_demo() and (not st.candles_m1 or not st.iv_30d):
         st._init_demo_universe()
     tk = (ticker or "NDX").strip().upper()
     st.active_ticker = tk
@@ -648,7 +648,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "tech_leadership_pp": tech_lead,
             "ndx_pct": round(ndx_ret * 100.0, 2),
             "spx_pct": round(spx_ret * 100.0, 2),
-            "vix_last": round(macro_hist.get("VIX", [{}])[-1].get("value", 16.0), 2),
+            "vix_last": round(float((macro_hist.get("VIX") or [{}])[-1].get("value", 16.0)), 2),
         },
         "levels": {
             "cw_14d": cw14_d,
@@ -880,10 +880,15 @@ async def dashboard_ws(websocket: WebSocket):
                 )
             now_m = asyncio.get_running_loop().time()
             if cur_sig != last_sig or (now_m - last_sent_at) >= 2.0:
-                payload = _build_dashboard_state(ticker=ticker, unit=unit, positions=positions)
-                await websocket.send_text(json.dumps(payload))
-                last_sig = cur_sig
-                last_sent_at = now_m
+                try:
+                    payload = await asyncio.to_thread(_build_dashboard_state, ticker=ticker, unit=unit, positions=positions)
+                    await websocket.send_text(json.dumps(payload))
+                    last_sig = cur_sig
+                    last_sent_at = now_m
+                except WebSocketDisconnect:
+                    return
+                except Exception:
+                    pass
             await asyncio.sleep(0.4)
     except WebSocketDisconnect:
         return

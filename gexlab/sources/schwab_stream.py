@@ -410,6 +410,120 @@ class HybridMarketState:
                 self.equities_day[t] = float(np.clip(self.equities_day[t] + rng.normal(0, 0.0004), -0.06, 0.06))
                 self.equities_15m[t] = float(np.clip(self.equities_15m[t] + rng.normal(0, 0.0002), -0.02, 0.02))
 
+    def _upsert_m1_tick(self, tk_key: str, px: float, vol: float | None = None) -> None:
+        """Update or open the current minute bar in candles_m1 (caller holds _lock)."""
+        now_utc = datetime.now(timezone.utc)
+        bar_ts = int(now_utc.replace(second=0, microsecond=0).timestamp())
+        bars = self.candles_m1.setdefault(tk_key, [])
+        if bars and bars[-1]["time"] == bar_ts:
+            b = bars[-1]
+            b["c"] = round(px, 2)
+            b["h"] = round(max(b["h"], px), 2)
+            b["l"] = round(min(b["l"], px), 2)
+            if vol is not None and vol > 0:
+                b["v"] = max(int(b.get("v", 1)), 1)
+        elif not bars or bar_ts > bars[-1]["time"]:
+            prev_c = bars[-1]["c"] if bars else px
+            bars.append({
+                "time": bar_ts,
+                "o": round(prev_c, 2),
+                "h": round(max(prev_c, px), 2),
+                "l": round(min(prev_c, px), 2),
+                "c": round(px, 2),
+                "v": int(vol) if (vol is not None and vol > 0) else 1,
+            })
+            if len(bars) > 1440:
+                del bars[0]
+
+    def apply_ws_equity_tick(
+        self,
+        key: str,
+        last_px: float | None,
+        bid: float | None = None,
+        ask: float | None = None,
+        net_pct: float | None = None,
+        volume: float | None = None,
+        stamp_ws: bool = True,
+    ) -> None:
+        """Apply a real-time equity/index/ETF tick to spots, M1 candles, breadth, and macro series."""
+        px: float | None = None
+        if last_px is not None and float(last_px) > 0:
+            px = float(last_px)
+        elif bid is not None and ask is not None and float(bid) > 0 and float(ask) > 0:
+            px = 0.5 * (float(bid) + float(ask))
+
+        now_ts = time.time()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        sym_to_tk = {
+            "$NDX": "NDX",
+            "$SPX": "SPX",
+            "QQQ": "QQQ",
+            "SPY": "SPY",
+            "GLD": "GLD",
+            "SLV": "SLV",
+            "IBIT": "IBIT",
+        }
+        etf_macro_map = {
+            "UUP": ("DXY", False),
+            "SHY": ("US02", True),
+            "IEF": ("US10", True),
+            "FXY": ("USDJPY", True),
+        }
+
+        with self._lock:
+            eq_set = {t for s in self.cfg["sectors"].values() for t in s}
+            if key in eq_set and net_pct is not None:
+                day_r = float(net_pct) / 100.0
+                self.equities_day[key] = day_r
+                anc = self._eq_15m_anchor.get(key)
+                if anc is None or (now_ts - anc[0]) >= 900.0:
+                    self._eq_15m_anchor[key] = (now_ts, day_r)
+                    self.equities_15m.setdefault(key, day_r * 0.25)
+                else:
+                    self.equities_15m[key] = day_r - anc[1]
+
+            if px is not None:
+                if key in sym_to_tk:
+                    tk_key = sym_to_tk[key]
+                    self.spots[tk_key] = px
+                    self._upsert_m1_tick(tk_key, px, volume)
+                    if net_pct is not None and abs(float(net_pct)) > 1e-9:
+                        self.prev_close[tk_key] = round(px / (1.0 + float(net_pct) / 100.0), 4)
+                    if tk_key == "SPX":
+                        pts = self.macro_history.setdefault("SPX", [])
+                        if not pts or pts[-1]["value"] != px:
+                            pts.append({"ts": now_iso, "value": round(px, 4)})
+                            if len(pts) > 360:
+                                del pts[0]
+                elif key == "$VIX":
+                    pts = self.macro_history.setdefault("VIX", [])
+                    pts.append({"ts": now_iso, "value": round(px, 4)})
+                    if len(pts) > 360:
+                        del pts[0]
+                elif key in etf_macro_map:
+                    m_alias, invert = etf_macro_map[key]
+                    pts = self.macro_history.setdefault(m_alias, [])
+                    anc = self._etf_macro_anchor.get(key)
+                    if anc is None:
+                        base_macro = pts[-1]["value"] if pts else px
+                        self._etf_macro_anchor[key] = (px, float(base_macro))
+                        scaled = float(base_macro)
+                    else:
+                        etf0, mac0 = anc
+                        rel = (px / etf0) if etf0 > 0 else 1.0
+                        scaled = mac0 * (2.0 - rel if invert else rel)
+                    pts.append({"ts": now_iso, "value": round(scaled, 4)})
+                    if len(pts) > 360:
+                        del pts[0]
+                elif key == "$TNX":
+                    pts = self.macro_history.setdefault("US10", [])
+                    pts.append({"ts": now_iso, "value": round(px / 10.0, 4)})
+                    if len(pts) > 360:
+                        del pts[0]
+
+            if stamp_ws:
+                self.status.last_ws_msg_ts = now_iso
+
 
 class SchwabStreamWorker:
     """Isolated background worker managing Schwab Stream + REST cold polling + Demo tick."""
@@ -672,120 +786,6 @@ class SchwabStreamWorker:
                     (max(b["h"] for b in bars[-390:]), min(b["l"] for b in bars[-390:])),
                 )
 
-    def _upsert_m1_tick(self, tk_key: str, px: float, vol: float | None = None) -> None:
-        """Update or open the current minute bar in candles_m1 (caller holds _lock)."""
-        now_utc = datetime.now(timezone.utc)
-        bar_ts = int(now_utc.replace(second=0, microsecond=0).timestamp())
-        bars = self.candles_m1.setdefault(tk_key, [])
-        if bars and bars[-1]["time"] == bar_ts:
-            b = bars[-1]
-            b["c"] = round(px, 2)
-            b["h"] = round(max(b["h"], px), 2)
-            b["l"] = round(min(b["l"], px), 2)
-            if vol is not None and vol > 0:
-                b["v"] = max(int(b.get("v", 1)), 1)
-        elif not bars or bar_ts > bars[-1]["time"]:
-            prev_c = bars[-1]["c"] if bars else px
-            bars.append({
-                "time": bar_ts,
-                "o": round(prev_c, 2),
-                "h": round(max(prev_c, px), 2),
-                "l": round(min(prev_c, px), 2),
-                "c": round(px, 2),
-                "v": int(vol) if (vol is not None and vol > 0) else 1,
-            })
-            if len(bars) > 1440:
-                del bars[0]
-
-    def apply_ws_equity_tick(
-        self,
-        key: str,
-        last_px: float | None,
-        bid: float | None = None,
-        ask: float | None = None,
-        net_pct: float | None = None,
-        volume: float | None = None,
-        stamp_ws: bool = True,
-    ) -> None:
-        """Apply a real-time equity/index/ETF tick to spots, M1 candles, breadth, and macro series."""
-        px: float | None = None
-        if last_px is not None and float(last_px) > 0:
-            px = float(last_px)
-        elif bid is not None and ask is not None and float(bid) > 0 and float(ask) > 0:
-            px = 0.5 * (float(bid) + float(ask))
-
-        now_ts = time.time()
-        now_iso = datetime.now(timezone.utc).isoformat()
-        sym_to_tk = {
-            "$NDX": "NDX",
-            "$SPX": "SPX",
-            "QQQ": "QQQ",
-            "SPY": "SPY",
-            "GLD": "GLD",
-            "SLV": "SLV",
-            "IBIT": "IBIT",
-        }
-        etf_macro_map = {
-            "UUP": ("DXY", False),
-            "SHY": ("US02", True),
-            "IEF": ("US10", True),
-            "FXY": ("USDJPY", True),
-        }
-
-        with self._lock:
-            eq_set = {t for s in self.cfg["sectors"].values() for t in s}
-            if key in eq_set and net_pct is not None:
-                day_r = float(net_pct) / 100.0
-                self.equities_day[key] = day_r
-                anc = self._eq_15m_anchor.get(key)
-                if anc is None or (now_ts - anc[0]) >= 900.0:
-                    self._eq_15m_anchor[key] = (now_ts, day_r)
-                    self.equities_15m.setdefault(key, day_r * 0.25)
-                else:
-                    self.equities_15m[key] = day_r - anc[1]
-
-            if px is not None:
-                if key in sym_to_tk:
-                    tk_key = sym_to_tk[key]
-                    self.spots[tk_key] = px
-                    self._upsert_m1_tick(tk_key, px, volume)
-                    if net_pct is not None and abs(float(net_pct)) > 1e-9:
-                        self.prev_close[tk_key] = round(px / (1.0 + float(net_pct) / 100.0), 4)
-                    if tk_key == "SPX":
-                        pts = self.macro_history.setdefault("SPX", [])
-                        if not pts or pts[-1]["value"] != px:
-                            pts.append({"ts": now_iso, "value": round(px, 4)})
-                            if len(pts) > 360:
-                                del pts[0]
-                elif key == "$VIX":
-                    pts = self.macro_history.setdefault("VIX", [])
-                    pts.append({"ts": now_iso, "value": round(px, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
-                elif key in etf_macro_map:
-                    m_alias, invert = etf_macro_map[key]
-                    pts = self.macro_history.setdefault(m_alias, [])
-                    anc = self._etf_macro_anchor.get(key)
-                    if anc is None:
-                        base_macro = pts[-1]["value"] if pts else px
-                        self._etf_macro_anchor[key] = (px, float(base_macro))
-                        scaled = float(base_macro)
-                    else:
-                        etf0, mac0 = anc
-                        rel = (px / etf0) if etf0 > 0 else 1.0
-                        scaled = mac0 * (2.0 - rel if invert else rel)
-                    pts.append({"ts": now_iso, "value": round(scaled, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
-                elif key == "$TNX":
-                    pts = self.macro_history.setdefault("US10", [])
-                    pts.append({"ts": now_iso, "value": round(px / 10.0, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
-
-            if stamp_ws:
-                self.status.last_ws_msg_ts = now_iso
-
     def _run_loop(self) -> None:
         backoff = 2.0
         hydrated = False
@@ -1008,11 +1008,16 @@ class SchwabStreamWorker:
 
     def _run_schwab_session(self) -> None:
         """Connect schwabdev Stream in this worker thread and manage hot subscriptions."""
+        import schwabdev
         creds = schwab.load_credentials()
         if creds is None:
             raise RuntimeError("Missing Schwab credentials")
         client = schwab._client(creds)
-        streamer = client.stream
+        streamer = getattr(client, "stream", None)
+        if callable(streamer):
+            streamer = streamer()
+        if streamer is None:
+            streamer = schwabdev.Stream(client)
 
         def _on_message(msg: dict | str) -> None:
             try:
@@ -1094,70 +1099,76 @@ class SchwabStreamWorker:
 
         ws_started = time.time()
         streamer.start(_on_message)
-        self.state.status.ws_connected = True
-        self.state.status.mode = "ws_live"
-        self.state.status.error = None
-        self.state.status.backoff_s = 0.0
-
-        # 1. Subscribe equities + $indices + macro ETF proxies
-        eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
-        macro_syms = [m["symbol"] for m in self.state.cfg["macro_proxies"].values()]
-        index_syms = ["$NDX", "$SPX", "$VIX", "$TNX", "$IRX", "QQQ", "SPY", "GLD", "SLV", "IBIT"]
-        all_eq = list(dict.fromkeys([*eq_syms, *macro_syms, *index_syms]))
-        streamer.send(streamer.level_one_equities(all_eq, "0,1,2,3,8,43"))
-        self.state.status.subscribed_equities = len(all_eq)
-
-        # 2. Subscribe CHART_EQUITY for real-time M1 candles on core ETFs/indices
         try:
-            streamer.send(streamer.chart_equity(["QQQ", "SPY", "GLD", "SLV", "IBIT"], "0,1,2,3,4,5,6,7"))
-        except Exception:
-            pass
+            self.state.status.ws_connected = True
+            self.state.status.mode = "ws_live"
+            self.state.status.error = None
+            self.state.status.backoff_s = 0.0
 
-        # 3. Attempt LEVELONE_FUTURES & LEVELONE_FOREX if enabled on the Schwab account
-        try:
-            streamer.send(streamer.level_one_futures(["/NQ", "/ES", "/ZN", "/ZT", "/DX", "/GC", "/SI"], "0,1,2,3,8"))
-        except Exception:
-            pass
-        try:
-            streamer.send(streamer.level_one_forex(["USD/JPY"], "0,1,2,3"))
-        except Exception:
-            pass
+            # 1. Subscribe equities + $indices + macro ETF proxies
+            eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
+            macro_syms = [m["symbol"] for m in self.state.cfg["macro_proxies"].values()]
+            index_syms = ["$NDX", "$SPX", "$VIX", "$TNX", "$IRX", "QQQ", "SPY", "GLD", "SLV", "IBIT"]
+            all_eq = list(dict.fromkeys([*eq_syms, *macro_syms, *index_syms]))
+            streamer.send(streamer.level_one_equities(all_eq, "0,1,2,3,8,43"))
+            self.state.status.subscribed_equities = len(all_eq)
 
-        last_cold = 0.0
-        last_quotes = 0.0
-        last_hist = time.time()
-        while not self._stop.is_set():
-            now_ts = time.time()
-            if not getattr(streamer, "active", False) and (now_ts - ws_started) > 8.0:
-                raise RuntimeError("Schwab WebSocket stream disconnected")
-            if now_ts - last_quotes >= 10.0:
-                self._poll_live_quotes()
-                last_quotes = now_ts
-            if now_ts - last_hist >= 90.0:
-                self._hydrate_real_data()
-                last_hist = now_ts
-            if now_ts - last_cold >= COLD_POLL_INTERVAL_S:
-                self._poll_cold_rest()
-                last_cold = now_ts
+            # 2. Subscribe CHART_EQUITY for real-time M1 candles on core ETFs/indices
+            try:
+                streamer.send(streamer.chart_equity(["QQQ", "SPY", "GLD", "SLV", "IBIT"], "0,1,2,3,4,5,6,7"))
+            except Exception:
+                pass
 
-            tk = self.state.active_ticker
-            spot = self.state.spots.get(tk, 21200.0)
-            sigma_day = spot * 0.20 / math.sqrt(252.0)
-            if self.state.should_resubscribe(spot, sigma_day, now_ts):
-                new_syms = self.state.select_hot_contracts(tk, spot, MAX_STREAM_CONTRACTS)
-                old_syms = self.state.subscribed_symbols
-                to_unsub = [s for s in old_syms if s not in new_syms]
-                to_add = [s for s in new_syms if s not in old_syms]
-                if to_unsub:
-                    streamer.send(streamer.level_one_options(to_unsub, "0,2,3,4,8,10", command="UNSUBS"))
-                if to_add:
-                    streamer.send(streamer.level_one_options(to_add, "0,2,3,4,8,10", command="ADD"))
-                self.state.subscribed_symbols = new_syms
-                self.state.status.subscribed_options = len(new_syms)
-                self.state.anchor_spot = spot
-                self.state.last_resub_ts = now_ts
+            # 3. Attempt LEVELONE_FUTURES & LEVELONE_FOREX if enabled on the Schwab account
+            try:
+                streamer.send(streamer.level_one_futures(["/NQ", "/ES", "/ZN", "/ZT", "/DX", "/GC", "/SI"], "0,1,2,3,8"))
+            except Exception:
+                pass
+            try:
+                streamer.send(streamer.level_one_forex(["USD/JPY"], "0,1,2,3"))
+            except Exception:
+                pass
 
-            self._stop.wait(1.0)
+            last_cold = 0.0
+            last_quotes = 0.0
+            last_hist = time.time()
+            while not self._stop.is_set():
+                now_ts = time.time()
+                if not getattr(streamer, "active", False) and (now_ts - ws_started) > 10.0:
+                    raise RuntimeError("Schwab WebSocket stream disconnected")
+                if now_ts - last_quotes >= 10.0:
+                    self._poll_live_quotes()
+                    last_quotes = now_ts
+                if now_ts - last_hist >= 90.0:
+                    self._hydrate_real_data()
+                    last_hist = now_ts
+                if now_ts - last_cold >= COLD_POLL_INTERVAL_S:
+                    self._poll_cold_rest()
+                    last_cold = now_ts
+
+                tk = self.state.active_ticker
+                spot = self.state.spots.get(tk, 21200.0)
+                sigma_day = spot * 0.20 / math.sqrt(252.0)
+                if self.state.should_resubscribe(spot, sigma_day, now_ts):
+                    new_syms = self.state.select_hot_contracts(tk, spot, MAX_STREAM_CONTRACTS)
+                    old_syms = self.state.subscribed_symbols
+                    to_unsub = [s for s in old_syms if s not in new_syms]
+                    to_add = [s for s in new_syms if s not in old_syms]
+                    if to_unsub:
+                        streamer.send(streamer.level_one_options(to_unsub, "0,2,3,4,8,10", command="UNSUBS"))
+                    if to_add:
+                        streamer.send(streamer.level_one_options(to_add, "0,2,3,4,8,10", command="ADD"))
+                    self.state.subscribed_symbols = new_syms
+                    self.state.status.subscribed_options = len(new_syms)
+                    self.state.anchor_spot = spot
+                    self.state.last_resub_ts = now_ts
+
+                self._stop.wait(1.0)
+        finally:
+            try:
+                streamer.stop()
+            except Exception:
+                pass
 
 
 WORKER = SchwabStreamWorker()
