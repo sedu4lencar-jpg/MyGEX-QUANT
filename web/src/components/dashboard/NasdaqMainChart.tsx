@@ -154,12 +154,20 @@ export default function NasdaqMainChart({ state }: Props) {
     }
   }, [soundAlert, state.kpis.flip_dist_live]);
 
-  const maxAbsGex = Math.max(...state.gex_by_strike.map((g) => Math.abs(g.net_gex)), 1);
+  const spotGexStrikes = useMemo(() => {
+    const spot = state.kpis.spot;
+    const near = state.gex_by_strike.filter((g) => Math.abs(g.strike - spot) <= spot * 0.018);
+    return (near.length ? near : state.gex_by_strike).slice(-18).reverse();
+  }, [state.gex_by_strike, state.kpis.spot]);
+
+  const maxAbsGex = Math.max(...spotGexStrikes.map((g) => Math.abs(g.net_gex)), 1);
 
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">⋮⋮ {state.ticker} M1 · Gráfico Principal</span>
+        <span className="op-drag-handle">
+          <span className="op-drag-dots">⋮⋮</span> {state.ticker} M1 · Gráfico Principal
+        </span>
         <div className="op-toolbar-group">
           {WINDOWS.map((w) => (
             <button
@@ -227,7 +235,7 @@ export default function NasdaqMainChart({ state }: Props) {
             <div style={{ fontSize: 9, textAlign: "center" }} className="op-muted">
               PERFIL GEX
             </div>
-            {[...state.gex_by_strike].reverse().slice(0, 18).map((g) => {
+            {spotGexStrikes.map((g) => {
               const pct = Math.min(100, (Math.abs(g.net_gex) / maxAbsGex) * 100);
               const pos = g.net_gex >= 0;
               return (

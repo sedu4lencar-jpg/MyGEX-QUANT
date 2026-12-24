@@ -15,17 +15,17 @@ import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v2";
+const LAYOUT_KEY = "gexlab.painel.layout.v3";
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "sparklines", x: 0, y: 0, w: 12, h: 4, minH: 3 },
-  { i: "risk_sectors", x: 0, y: 4, w: 12, h: 6, minH: 5 },
-  { i: "main_chart", x: 0, y: 10, w: 8, h: 11, minH: 8 },
-  { i: "heatmap", x: 8, y: 10, w: 4, h: 11, minH: 8 },
-  { i: "folego", x: 0, y: 21, w: 12, h: 5, minH: 4 },
-  { i: "ruler", x: 0, y: 26, w: 4, h: 8, minH: 6 },
-  { i: "day_map", x: 4, y: 26, w: 8, h: 8, minH: 6 },
-  { i: "footer", x: 0, y: 34, w: 12, h: 7, minH: 6 },
+  { i: "risk_sectors", x: 0, y: 4, w: 12, h: 7, minH: 6 },
+  { i: "main_chart", x: 0, y: 11, w: 8, h: 12, minH: 9 },
+  { i: "heatmap", x: 8, y: 11, w: 4, h: 12, minH: 9 },
+  { i: "folego", x: 0, y: 23, w: 12, h: 5, minH: 4 },
+  { i: "ruler", x: 0, y: 28, w: 4, h: 8, minH: 6 },
+  { i: "day_map", x: 4, y: 28, w: 8, h: 8, minH: 6 },
+  { i: "footer", x: 0, y: 36, w: 12, h: 7, minH: 6 },
 ];
 
 function readLayout(): Layout {

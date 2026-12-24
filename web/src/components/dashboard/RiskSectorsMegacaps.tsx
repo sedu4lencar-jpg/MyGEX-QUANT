@@ -26,11 +26,11 @@ export default function RiskSectorsMegacaps({ state }: Props) {
         </span>
         <span className="op-muted">Cobertura NDX: {state.breadth.coverage_weight_pct.toFixed(1)}%</span>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1.25fr 0.95fr", gap: 10, flex: 1, overflow: "hidden" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.2fr 1fr", gap: 8, flex: 1, overflow: "auto" }}>
         {/* Col 1: Gauge + 5-asset table side by side */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center" }}>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 110 }}>
-            <svg viewBox="0 0 140 84" style={{ width: 110, height: 68 }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}>
+            <svg viewBox="0 0 140 84" style={{ width: 96, height: 60 }}>
               <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
               <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
               <path d="M 90 20 A 56 56 0 0 1 126 72" fill="none" stroke="#22c55e" strokeWidth="8" strokeLinecap="round" />
@@ -39,37 +39,39 @@ export default function RiskSectorsMegacaps({ state }: Props) {
                 <circle cx="0" cy="0" r="3.5" fill="#3b82f6" />
               </g>
             </svg>
-            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
+            <div style={{ fontSize: 11, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
               {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
             </div>
           </div>
 
-          <table className="op-table" style={{ fontSize: 10 }}>
-            <thead>
-              <tr>
-                <th>Ativo</th>
-                <th>15m</th>
-                <th>D1</th>
-                <th>Pts</th>
-              </tr>
-            </thead>
-            <tbody>
-              {roro.contributions.map((c) => (
-                <tr key={c.asset}>
-                  <td>{c.label}</td>
-                  <td className={c.z_15m >= 0 ? "op-pos" : "op-neg"}>{c.z_15m.toFixed(2)}σ</td>
-                  <td className={c.z_d1 >= 0 ? "op-pos" : "op-neg"}>{c.z_d1.toFixed(2)}σ</td>
-                  <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                    {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
-                  </td>
+          <div style={{ overflowX: "auto", flex: 1, minWidth: 0 }}>
+            <table className="op-table" style={{ fontSize: 10 }}>
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>15m</th>
+                  <th>D1</th>
+                  <th>Pts</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {roro.contributions.map((c) => (
+                  <tr key={c.asset}>
+                    <td style={{ whiteSpace: "nowrap" }}>{c.label}</td>
+                    <td className={c.z_15m >= 0 ? "op-pos" : "op-neg"}>{c.z_15m.toFixed(2)}σ</td>
+                    <td className={c.z_d1 >= 0 ? "op-pos" : "op-neg"}>{c.z_d1.toFixed(2)}σ</td>
+                    <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                      {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {/* Col 2: Setores do Nasdaq */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflowY: "auto" }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflowX: "auto", minWidth: 0 }}>
           <table className="op-table">
             <thead>
               <tr>
@@ -82,7 +84,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             <tbody>
               {sectors.map((s) => (
                 <tr key={s.sector}>
-                  <td>
+                  <td style={{ whiteSpace: "nowrap" }}>
                     <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
                     {s.sector}
                   </td>
@@ -106,21 +108,22 @@ export default function RiskSectorsMegacaps({ state }: Props) {
         </div>
 
         {/* Col 3: Megacaps */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700 }}>
             <span>Megacaps</span>
             <span>
               <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px" }}>
             {megacaps.items.map((m) => (
               <div
                 key={m.ticker}
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
-                  fontSize: 11,
+                  gap: 6,
+                  fontSize: 10.5,
                   fontFamily: "JetBrains Mono",
                   padding: "3px 0",
                   borderBottom: "1px solid #141c2b",
