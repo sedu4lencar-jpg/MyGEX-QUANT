@@ -4,6 +4,9 @@ import { api } from "../../api/client";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
 const fmtGex = (v: number | undefined): string => {
@@ -20,7 +23,7 @@ const fmtDiff = (d: number): string => {
   return Math.abs(d) < 25 ? `${s}${d.toFixed(1)}` : `${s}${d.toFixed(0)}`;
 };
 
-export default function LevelRuler({ state }: Props) {
+export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: Props) {
   const [copied, setCopied] = useState(false);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [zoomNarrow, setZoomNarrow] = useState(false);
@@ -131,11 +134,26 @@ export default function LevelRuler({ state }: Props) {
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">
+        <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <span className="op-drag-dots">⋮⋮</span> Régua de níveis{" "}
           <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 9.5 }}>
-            {state.ticker} · {state.stream.mode === "ws_live" ? "SCHWAB AO VIVO" : state.stream.mode.toUpperCase()}
+            {unit ?? state.unit} · {state.stream.mode === "ws_live" ? "SCHWAB WS" : state.stream.mode === "rest_realtime" ? "SCHWAB REST" : state.stream.mode.toUpperCase()}
           </span>
+          {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+            <span style={{ display: "inline-flex", gap: 3 }}>
+              {unitOptions.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  className={`op-pill ${(unit ?? state.unit) === u ? "active" : ""}`}
+                  style={{ padding: "1px 5px", fontSize: 9.5 }}
+                  onClick={() => onSelectUnit(u)}
+                >
+                  {u}
+                </button>
+              ))}
+            </span>
+          )}
         </span>
         <div className="op-toolbar-group">
           <button

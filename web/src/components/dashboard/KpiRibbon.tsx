@@ -31,7 +31,11 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           <span>
             {state.ticker === "NDX" ? "NASDAQ 100" : state.ticker}{" "}
             <span className="op-badge ok" style={{ marginLeft: 4 }}>
-              {state.stream.ws_connected ? "AO VIVO" : state.stream.mode.toUpperCase()}
+              {state.stream.ws_connected
+                ? "AO VIVO"
+                : state.stream.mode === "rest_realtime"
+                ? "SCHWAB REST"
+                : state.stream.mode.toUpperCase()}
             </span>
           </span>
           {unitOptions.length > 1 ? (

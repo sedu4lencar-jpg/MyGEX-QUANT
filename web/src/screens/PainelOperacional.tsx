@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResponsiveGridLayout, useContainerWidth, type Layout, type LayoutItem } from "react-grid-layout";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
@@ -16,10 +16,14 @@ import DashboardFooter from "../components/dashboard/DashboardFooter";
 import GexByExpiryMatrix from "../components/dashboard/GexByExpiryMatrix";
 import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
 import IvBandChart from "../components/dashboard/IvBandChart";
+import { convertDashboardState } from "../lib/unitTransform";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
 const LAYOUT_KEY = "gexlab.painel.layout.v6";
+const PANEL_UNITS_KEY = "gexlab.painel.units.v1";
+
+const PANEL_UNIT_KEYS = ["kpi", "main_chart", "iv_band", "ruler", "day_map", "footer", "expiry_matrix", "beyond_gex"] as const;
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minH: 4 },
@@ -43,6 +47,16 @@ function readLayout(): Layout {
   return DEFAULT_LAYOUT;
 }
 
+function readPanelUnits(): Record<string, string> {
+  try {
+    const raw = window.localStorage.getItem(PANEL_UNITS_KEY);
+    if (raw) return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    /* ignore storage error */
+  }
+  return {};
+}
+
 function unitOptionsFor(t: string): string[] {
   const u = t.toUpperCase();
   if (u === "QQQ" || u === "NDX") return ["QQQ", "MNQ", "NDX"];
@@ -54,8 +68,7 @@ function unitOptionsFor(t: string): string[] {
 }
 
 function defaultUnitFor(t: string): string {
-  const u = t.toUpperCase();
-  return u;
+  return t.toUpperCase();
 }
 
 export default function PainelOperacional({
@@ -67,11 +80,55 @@ export default function PainelOperacional({
 }) {
   const ticker = (initialTicker || "QQQ").trim().toUpperCase() || "QQQ";
   const unitOptions = unitOptionsFor(ticker);
-  const [unit, setUnit] = useState<string>(() => defaultUnitFor(ticker));
+  const [globalUnit, setGlobalUnit] = useState<string>(() => defaultUnitFor(ticker));
+  const [panelUnits, setPanelUnits] = useState<Record<string, string>>(readPanelUnits);
 
   useEffect(() => {
-    setUnit((prev) => (unitOptionsFor(ticker).includes(prev) ? prev : defaultUnitFor(ticker)));
+    setGlobalUnit((prev) => (unitOptionsFor(ticker).includes(prev) ? prev : defaultUnitFor(ticker)));
   }, [ticker]);
+
+  const getPanelUnit = useCallback(
+    (panelKey: string) => {
+      const saved = panelUnits[`${ticker}:${panelKey}`];
+      if (saved && unitOptions.includes(saved)) return saved;
+      return unitOptions.includes(globalUnit) ? globalUnit : defaultUnitFor(ticker);
+    },
+    [panelUnits, ticker, unitOptions, globalUnit]
+  );
+
+  const setPanelUnit = useCallback(
+    (panelKey: string, nextUnit: string) => {
+      setPanelUnits((prev) => {
+        const updated = { ...prev, [`${ticker}:${panelKey}`]: nextUnit };
+        try {
+          window.localStorage.setItem(PANEL_UNITS_KEY, JSON.stringify(updated));
+        } catch {
+          /* ignore */
+        }
+        return updated;
+      });
+    },
+    [ticker]
+  );
+
+  const setAllPanelUnits = useCallback(
+    (nextUnit: string) => {
+      setGlobalUnit(nextUnit);
+      setPanelUnits((prev) => {
+        const updated = { ...prev };
+        for (const k of PANEL_UNIT_KEYS) {
+          updated[`${ticker}:${k}`] = nextUnit;
+        }
+        try {
+          window.localStorage.setItem(PANEL_UNITS_KEY, JSON.stringify(updated));
+        } catch {
+          /* ignore */
+        }
+        return updated;
+      });
+    },
+    [ticker]
+  );
 
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
@@ -87,7 +144,7 @@ export default function PainelOperacional({
 
   const loadAll = useCallback(async () => {
     const [rSt, rSp, rFol] = await Promise.allSettled([
-      api.dashboardState(ticker, unit, "oi"),
+      api.dashboardState(ticker, ticker, "oi"),
       api.dashboardSparklines(sparkWin),
       api.dashboardFolego(ticker),
     ]);
@@ -99,7 +156,7 @@ export default function PainelOperacional({
     }
     if (rSp.status === "fulfilled") setSparklines(rSp.value);
     if (rFol.status === "fulfilled") setFolego(rFol.value);
-  }, [ticker, unit, sparkWin]);
+  }, [ticker, sparkWin]);
 
   useEffect(() => {
     loadAll();
@@ -109,7 +166,7 @@ export default function PainelOperacional({
     }, sparkLive ? 2000 : 8000);
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/ws/dashboard?ticker=${encodeURIComponent(ticker)}&unit=${encodeURIComponent(unit)}`;
+    const wsUrl = `${proto}//${window.location.host}/ws/dashboard?ticker=${encodeURIComponent(ticker)}&unit=${encodeURIComponent(ticker)}`;
     let ws: WebSocket | null = null;
     let closed = false;
     let reconnectTimer: number | null = null;
@@ -153,7 +210,7 @@ export default function PainelOperacional({
       if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
       ws?.close();
     };
-  }, [loadAll, sparkLive, ticker, unit, sparkWin]);
+  }, [loadAll, sparkLive, ticker, sparkWin]);
 
   useEffect(() => {
     if (!zoomedPanel) return;
@@ -173,8 +230,17 @@ export default function PainelOperacional({
     }
   };
 
-  const renderPanelContent = (key: string) => {
+  const panelStates = useMemo(() => {
     if (!state) return null;
+    const cache: Record<string, DashboardState> = {};
+    for (const key of PANEL_UNIT_KEYS) {
+      cache[key] = convertDashboardState(state, getPanelUnit(key));
+    }
+    return cache;
+  }, [state, getPanelUnit]);
+
+  const renderPanelContent = (key: string) => {
+    if (!state || !panelStates) return null;
     switch (key) {
       case "sparklines":
         return (
@@ -190,38 +256,87 @@ export default function PainelOperacional({
         );
       case "risk_sectors":
         return <RiskSectorsMegacaps state={state} />;
-      case "main_chart":
+      case "main_chart": {
+        const u = getPanelUnit("main_chart");
         return (
           <NasdaqMainChart
-            state={state}
-            unit={unit}
+            state={panelStates.main_chart}
+            unit={u}
             unitOptions={unitOptions}
-            onSelectUnit={setUnit}
+            onSelectUnit={(next) => setPanelUnit("main_chart", next)}
           />
         );
+      }
       case "heatmap":
         return <NasdaqHeatmap state={state} />;
-      case "iv_band":
+      case "iv_band": {
+        const u = getPanelUnit("iv_band");
         return (
           <IvBandChart
-            state={state}
-            unit={unit}
+            state={panelStates.iv_band}
+            unit={u}
             unitOptions={unitOptions}
-            onSelectUnit={setUnit}
+            onSelectUnit={(next) => setPanelUnit("iv_band", next)}
           />
         );
+      }
       case "folego":
         return <FolegoPanel data={folego} />;
-      case "ruler":
-        return <LevelRuler state={state} />;
-      case "day_map":
-        return <DayMapZones state={state} />;
-      case "footer":
-        return <DashboardFooter state={state} />;
-      case "expiry_matrix":
-        return <GexByExpiryMatrix state={state} />;
-      case "beyond_gex":
-        return <OptionsBeyondGex state={state} />;
+      case "ruler": {
+        const u = getPanelUnit("ruler");
+        return (
+          <LevelRuler
+            state={panelStates.ruler}
+            unit={u}
+            unitOptions={unitOptions}
+            onSelectUnit={(next) => setPanelUnit("ruler", next)}
+          />
+        );
+      }
+      case "day_map": {
+        const u = getPanelUnit("day_map");
+        return (
+          <DayMapZones
+            state={panelStates.day_map}
+            unit={u}
+            unitOptions={unitOptions}
+            onSelectUnit={(next) => setPanelUnit("day_map", next)}
+          />
+        );
+      }
+      case "footer": {
+        const u = getPanelUnit("footer");
+        return (
+          <DashboardFooter
+            state={panelStates.footer}
+            unit={u}
+            unitOptions={unitOptions}
+            onSelectUnit={(next) => setPanelUnit("footer", next)}
+          />
+        );
+      }
+      case "expiry_matrix": {
+        const u = getPanelUnit("expiry_matrix");
+        return (
+          <GexByExpiryMatrix
+            state={panelStates.expiry_matrix}
+            unit={u}
+            unitOptions={unitOptions}
+            onSelectUnit={(next) => setPanelUnit("expiry_matrix", next)}
+          />
+        );
+      }
+      case "beyond_gex": {
+        const u = getPanelUnit("beyond_gex");
+        return (
+          <OptionsBeyondGex
+            state={panelStates.beyond_gex}
+            unit={u}
+            unitOptions={unitOptions}
+            onSelectUnit={(next) => setPanelUnit("beyond_gex", next)}
+          />
+        );
+      }
       default:
         return null;
     }
@@ -239,7 +354,7 @@ export default function PainelOperacional({
   );
 
   const livePriceView =
-    unit === "MNQ" || unit === "NQ" || unit === "MES" || unit === "ES" ? "futures" : "index";
+    globalUnit === "MNQ" || globalUnit === "NQ" || globalUnit === "MES" || globalUnit === "ES" ? "futures" : "index";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -249,9 +364,9 @@ export default function PainelOperacional({
         priceView={livePriceView}
         onPriceViewChange={(pv) => {
           if (pv === "futures") {
-            setUnit(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
+            setAllPanelUnits(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
           } else {
-            setUnit(ticker);
+            setAllPanelUnits(ticker);
           }
         }}
       />
@@ -260,13 +375,13 @@ export default function PainelOperacional({
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {unitOptions.length > 1 && (
               <>
-                <span className="op-muted" style={{ fontSize: 11 }}>Unidade / Contrato:</span>
+                <span className="op-muted" style={{ fontSize: 11 }}>Unidade (todos os painéis):</span>
                 {unitOptions.map((u) => (
                   <button
                     key={u}
                     type="button"
-                    className={`op-pill ${unit === u ? "active" : ""}`}
-                    onClick={() => setUnit(u)}
+                    className={`op-pill ${globalUnit === u ? "active" : ""}`}
+                    onClick={() => setAllPanelUnits(u)}
                   >
                     {u}
                   </button>
@@ -294,7 +409,7 @@ export default function PainelOperacional({
           </div>
         </div>
 
-        {!state ? (
+        {!state || !panelStates ? (
           <div className="op-card" style={{ padding: 32, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
             <div>{loadError ? `Erro ao carregar Painel Operacional: ${loadError}` : "Carregando Painel Operacional..."}</div>
             {loadError && (
@@ -306,10 +421,10 @@ export default function PainelOperacional({
         ) : (
           <>
             <KpiRibbon
-              state={state}
-              unit={unit}
+              state={panelStates.kpi}
+              unit={getPanelUnit("kpi")}
               unitOptions={unitOptions}
-              onSelectUnit={setUnit}
+              onSelectUnit={(next) => setPanelUnit("kpi", next)}
             />
 
           <ResponsiveGridLayout
@@ -371,11 +486,11 @@ export default function PainelOperacional({
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
             <div className="op-panel-wrap">
               {zoomBtn("expiry_matrix")}
-              <GexByExpiryMatrix state={state} />
+              {renderPanelContent("expiry_matrix")}
             </div>
             <div className="op-panel-wrap">
               {zoomBtn("beyond_gex")}
-              <OptionsBeyondGex state={state} />
+              {renderPanelContent("beyond_gex")}
             </div>
           </div>
           </>

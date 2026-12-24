@@ -2,9 +2,12 @@ import type { DashboardState, KeyZoneItem } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
-export default function DayMapZones({ state }: Props) {
+export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: Props) {
   const { day_map, zones, comparison, published_label } = state;
 
   const renderZoneGroup = (title: string, list: KeyZoneItem[], dotColor: string) => (
@@ -65,8 +68,23 @@ export default function DayMapZones({ state }: Props) {
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> Mapa do dia · {published_label} × AO VIVO
+        <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span className="op-drag-dots">⋮⋮</span> Mapa do dia ({unit ?? state.unit}) · {published_label} × AO VIVO
+          {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+            <span style={{ display: "inline-flex", gap: 3 }}>
+              {unitOptions.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  className={`op-pill ${(unit ?? state.unit) === u ? "active" : ""}`}
+                  style={{ padding: "1px 5px", fontSize: 9.5 }}
+                  onClick={() => onSelectUnit(u)}
+                >
+                  {u}
+                </button>
+              ))}
+            </span>
+          )}
         </span>
         <span className="op-badge ok">PUBLICADO {published_label}</span>
       </div>

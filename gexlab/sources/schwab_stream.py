@@ -483,6 +483,18 @@ class HybridMarketState:
                 else:
                     self.equities_15m[key] = day_r - anc[1]
 
+            def _upsert_macro_pt(mkey: str, val: float) -> None:
+                pts = self.macro_history.setdefault(mkey, [])
+                rounded = round(val, 4)
+                min_prefix = now_iso[:16]
+                if pts and str(pts[-1].get("ts", ""))[:16] == min_prefix:
+                    pts[-1]["ts"] = now_iso
+                    pts[-1]["value"] = rounded
+                else:
+                    pts.append({"ts": now_iso, "value": rounded})
+                    if len(pts) > 1500:
+                        del pts[0]
+
             if px is not None:
                 if key in sym_to_tk:
                     tk_key = sym_to_tk[key]
@@ -491,16 +503,9 @@ class HybridMarketState:
                     if net_pct is not None and abs(float(net_pct)) > 1e-9:
                         self.prev_close[tk_key] = round(px / (1.0 + float(net_pct) / 100.0), 4)
                     if tk_key == "SPX":
-                        pts = self.macro_history.setdefault("SPX", [])
-                        if not pts or pts[-1]["value"] != px:
-                            pts.append({"ts": now_iso, "value": round(px, 4)})
-                            if len(pts) > 360:
-                                del pts[0]
+                        _upsert_macro_pt("SPX", px)
                 elif key == "$VIX":
-                    pts = self.macro_history.setdefault("VIX", [])
-                    pts.append({"ts": now_iso, "value": round(px, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
+                    _upsert_macro_pt("VIX", px)
                 elif key in etf_macro_map:
                     m_alias, invert = etf_macro_map[key]
                     pts = self.macro_history.setdefault(m_alias, [])
@@ -513,14 +518,9 @@ class HybridMarketState:
                         etf0, mac0 = anc
                         rel = (px / etf0) if etf0 > 0 else 1.0
                         scaled = mac0 * (2.0 - rel if invert else rel)
-                    pts.append({"ts": now_iso, "value": round(scaled, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
+                    _upsert_macro_pt(m_alias, scaled)
                 elif key == "$TNX":
-                    pts = self.macro_history.setdefault("US10", [])
-                    pts.append({"ts": now_iso, "value": round(px / 10.0, 4)})
-                    if len(pts) > 360:
-                        del pts[0]
+                    _upsert_macro_pt("US10", px / 10.0)
 
             if stamp_ws:
                 self.status.last_ws_msg_ts = now_iso
@@ -570,14 +570,10 @@ class SchwabStreamWorker:
                             "SLV": "SLV",
                             "IBIT": "IBIT",
                         }
-                        mkt_open = service.get_calendar(datetime.now(timezone.utc)).market_open(datetime.now(timezone.utc))
                         with self.state._lock:
                             for sym, payload in qmap.items():
                                 q = payload.get("quote") or {}
-                                if mkt_open:
-                                    last_px = q.get("lastPrice") or q.get("mark") or q.get("closePrice")
-                                else:
-                                    last_px = q.get("regularMarketLastPrice") or q.get("closePrice") or q.get("lastPrice") or q.get("mark")
+                                last_px = q.get("lastPrice") or q.get("mark") or q.get("regularMarketLastPrice") or q.get("closePrice")
                                 open_px = q.get("openPrice")
                                 close_px = q.get("closePrice")
                                 net_pct = q.get("netPercentChange")
@@ -600,40 +596,47 @@ class SchwabStreamWorker:
                     if act in ("GLD", "SLV", "IBIT"):
                         ph_map[act] = act
                     end_dt = datetime.now(timezone.utc) + timedelta(minutes=2)
+                    start_dt = datetime.now(timezone.utc) - timedelta(days=3)
                     for tk_key, ssym in ph_map.items():
                         try:
                             ext = ssym not in ("$NDX", "$SPX")
                             ph = client.price_history(
-                                ssym, periodType="day", period=5, frequencyType="minute",
-                                frequency=1, endDate=end_dt, needExtendedHoursData=ext,
+                                ssym, periodType="day", frequencyType="minute",
+                                frequency=1, startDate=start_dt, endDate=end_dt,
+                                needExtendedHoursData=ext,
                             )
-                            if ph.ok:
-                                candles = ph.json().get("candles") or []
-                                if candles:
-                                    bars = [
-                                        {
-                                            "time": (int(c["datetime"] // 1000) // 60) * 60,
-                                            "o": round(float(c["open"]), 2),
-                                            "h": round(float(c["high"]), 2),
-                                            "l": round(float(c["low"]), 2),
-                                            "c": round(float(c["close"]), 2),
-                                            "v": int(c.get("volume") or 1),
-                                        }
-                                        for c in candles
-                                    ]
-                                    with self.state._lock:
-                                        merged_map = {b["time"]: b for b in self.state.candles_m1.get(tk_key, [])}
-                                        for b in bars:
-                                            merged_map[b["time"]] = b
-                                        merged = [merged_map[t] for t in sorted(merged_map)][-1440:]
-                                        self.state.candles_m1[tk_key] = merged
-                                        if tk_key in self.state.spots and self.state.spots[tk_key] > 0:
-                                            self.state._upsert_m1_tick(tk_key, float(self.state.spots[tk_key]))
-                                        elif merged:
-                                            self.state.spots[tk_key] = merged[-1]["c"]
-                                        hi = max(b["h"] for b in merged[-390:])
-                                        lo = min(b["l"] for b in merged[-390:])
-                                        self.state.overnight_hi_lo[tk_key] = (hi, lo)
+                            candles = (ph.json().get("candles") or []) if ph.ok else []
+                            if not candles:
+                                ph2 = client.price_history(
+                                    ssym, periodType="day", period=2, frequencyType="minute",
+                                    frequency=1, needExtendedHoursData=ext,
+                                )
+                                candles = (ph2.json().get("candles") or []) if ph2.ok else []
+                            if candles:
+                                bars = [
+                                    {
+                                        "time": (int(c["datetime"] // 1000) // 60) * 60,
+                                        "o": round(float(c["open"]), 2),
+                                        "h": round(float(c["high"]), 2),
+                                        "l": round(float(c["low"]), 2),
+                                        "c": round(float(c["close"]), 2),
+                                        "v": int(c.get("volume") or 1),
+                                    }
+                                    for c in candles
+                                ]
+                                with self.state._lock:
+                                    merged_map = {b["time"]: b for b in self.state.candles_m1.get(tk_key, [])}
+                                    for b in bars:
+                                        merged_map[b["time"]] = b
+                                    merged = [merged_map[t] for t in sorted(merged_map)][-1440:]
+                                    self.state.candles_m1[tk_key] = merged
+                                    if tk_key in self.state.spots and self.state.spots[tk_key] > 0:
+                                        self.state._upsert_m1_tick(tk_key, float(self.state.spots[tk_key]))
+                                    elif merged:
+                                        self.state.spots[tk_key] = merged[-1]["c"]
+                                    hi = max(b["h"] for b in merged[-390:])
+                                    lo = min(b["l"] for b in merged[-390:])
+                                    self.state.overnight_hi_lo[tk_key] = (hi, lo)
                         except Exception:
                             pass
                     # Real 5m history from Schwab price_history for $VIX and $SPX (zero delay);
@@ -755,37 +758,44 @@ class SchwabStreamWorker:
                 if creds is not None:
                     client = schwab._client(creds)
                     ext = ssym not in ("$NDX", "$SPX")
+                    end_dt = datetime.now(timezone.utc) + timedelta(minutes=2)
+                    start_dt = datetime.now(timezone.utc) - timedelta(days=3)
                     ph = client.price_history(
-                        ssym, periodType="day", period=5, frequencyType="minute",
-                        frequency=1, endDate=datetime.now(timezone.utc) + timedelta(minutes=2),
+                        ssym, periodType="day", frequencyType="minute",
+                        frequency=1, startDate=start_dt, endDate=end_dt,
                         needExtendedHoursData=ext,
                     )
-                    if ph.ok:
-                        candles = ph.json().get("candles") or []
-                        if candles:
-                            bars = [
-                                {
-                                    "time": (int(c["datetime"] // 1000) // 60) * 60,
-                                    "o": round(float(c["open"]), 2),
-                                    "h": round(float(c["high"]), 2),
-                                    "l": round(float(c["low"]), 2),
-                                    "c": round(float(c["close"]), 2),
-                                    "v": int(c.get("volume") or 1),
-                                }
-                                for c in candles
-                            ]
-                            with self.state._lock:
-                                self.state.candles_m1[tk] = bars
-                                if tk in self.state.spots and self.state.spots[tk] > 0:
-                                    self.state._upsert_m1_tick(tk, float(self.state.spots[tk]))
-                                else:
-                                    self.state.spots[tk] = bars[-1]["c"]
-                                self.state.overnight_hi_lo[tk] = (
-                                    max(b["h"] for b in bars[-390:]),
-                                    min(b["l"] for b in bars[-390:]),
-                                )
-                            if bars and (int(time.time()) - bars[-1]["time"]) <= 600:
-                                return
+                    candles = (ph.json().get("candles") or []) if ph.ok else []
+                    if not candles:
+                        ph2 = client.price_history(
+                            ssym, periodType="day", period=2, frequencyType="minute",
+                            frequency=1, needExtendedHoursData=ext,
+                        )
+                        candles = (ph2.json().get("candles") or []) if ph2.ok else []
+                    if candles:
+                        bars = [
+                            {
+                                "time": (int(c["datetime"] // 1000) // 60) * 60,
+                                "o": round(float(c["open"]), 2),
+                                "h": round(float(c["high"]), 2),
+                                "l": round(float(c["low"]), 2),
+                                "c": round(float(c["close"]), 2),
+                                "v": int(c.get("volume") or 1),
+                            }
+                            for c in candles
+                        ]
+                        with self.state._lock:
+                            self.state.candles_m1[tk] = bars
+                            if tk in self.state.spots and self.state.spots[tk] > 0:
+                                self.state._upsert_m1_tick(tk, float(self.state.spots[tk]))
+                            else:
+                                self.state.spots[tk] = bars[-1]["c"]
+                            self.state.overnight_hi_lo[tk] = (
+                                max(b["h"] for b in bars[-390:]),
+                                min(b["l"] for b in bars[-390:]),
+                            )
+                        if bars and (int(time.time()) - bars[-1]["time"]) <= 600:
+                            return
             except Exception:
                 pass
         from gexlab.sources.free_realtime import fetch_yahoo_history
@@ -875,13 +885,9 @@ class SchwabStreamWorker:
             if not resp.ok:
                 return
             qmap = resp.json()
-            mkt_open = service.get_calendar(datetime.now(timezone.utc)).market_open(datetime.now(timezone.utc))
             for sym, payload in qmap.items():
                 q = payload.get("quote") or {}
-                if mkt_open:
-                    last_px = q.get("lastPrice") or q.get("mark") or q.get("closePrice")
-                else:
-                    last_px = q.get("regularMarketLastPrice") or q.get("closePrice") or q.get("lastPrice") or q.get("mark")
+                last_px = q.get("lastPrice") or q.get("mark") or q.get("regularMarketLastPrice") or q.get("closePrice")
                 self.state.apply_ws_equity_tick(
                     sym,
                     last_px,
@@ -891,6 +897,8 @@ class SchwabStreamWorker:
                     volume=q.get("totalVolume"),
                     stamp_ws=False,
                 )
+            with self.state._lock:
+                self.state.status.last_rest_poll_ts = datetime.now(timezone.utc).isoformat()
         except Exception:
             pass
 
@@ -989,38 +997,15 @@ class SchwabStreamWorker:
             return cached_v
 
     def _poll_cold_rest(self) -> None:
-        """Fetch full option chain via existing schwab.fetch_raw REST helper."""
-        from gexlab.engine.calendar import ny_today
+        """Fetch and finalize full option chain via schwab.fetch_chain + G.finalize."""
+        from gexlab.engine import gex as G
         tk = self.state.active_ticker
         try:
             as_of = datetime.now(timezone.utc)
             cal = service.get_calendar(as_of)
             ch = schwab.fetch_chain(tk, as_of, cal)
-            today = ny_today(as_of)
-            recs = [
-                OptionRecord(
-                    symbol=c.symbol,
-                    expiry=c.expiry,
-                    dte=max((c.expiry - today).days, 0),
-                    strike=c.strike,
-                    is_call=(c.type == "call"),
-                    oi=float(c.oi or 0.0),
-                    volume=float(c.volume or 0.0),
-                    iv=float(c.iv or 0.0),
-                    bid=float(c.bid or 0.0),
-                    ask=float(c.ask or 0.0),
-                    last=float(c.bid or 0.0),
-                    settlement=c.settlement or "PM",
-                    valid=bool(c.valid and c.iv is not None and c.iv > 0),
-                )
-                for c in ch.contracts
-            ]
-            self.state.merge_rest_chain(tk, recs)
-            with self.state._lock:
-                px = float(ch.spot.price)
-                if px > 0:
-                    self.state.spots[tk] = px
-                    self.state._upsert_m1_tick(tk, px)
+            ch.contracts = G.finalize(ch.contracts, ch.spot.price, ch.valuation, cal)
+            self.state.sync_from_chain(ch)
             self.fetch_30d_iv_atm(tk)
             if tk in ("QQQ", "NDX", "SPY", "SPX"):
                 try:
@@ -1030,6 +1015,45 @@ class SchwabStreamWorker:
         except Exception as exc:  # noqa: BLE001
             self.state.status.error = f"REST poll error: {exc}"
 
+    def _can_stream(self, client) -> tuple[bool, str | None]:
+        """Check whether userPreference (Accounts & Trading Production) is authorized for Schwab Stream."""
+        try:
+            pref = client.preferences()
+            if not pref.ok:
+                return (
+                    False,
+                    f"REST tempo real ativo (WebSocket requer 'Accounts and Trading Production' no app Schwab; HTTP {pref.status_code} em userPreference)",
+                )
+            info = (pref.json() or {}).get("streamerInfo") or []
+            if not info:
+                return False, "REST tempo real ativo (streamerInfo ausente em userPreference)"
+            return True, None
+        except Exception as exc:  # noqa: BLE001
+            return False, f"REST tempo real ativo (userPreference indisponível: {exc})"
+
+    def _run_rest_realtime_loop(self, reason: str | None) -> None:
+        """Continuous high-frequency REST real-time mode when WebSocket streaming is unavailable (e.g. HTTP 401)."""
+        self.state.status.ws_connected = False
+        self.state.status.mode = "rest_realtime"
+        self.state.status.error = reason
+        self.state.status.backoff_s = 0.0
+        started = time.time()
+        last_quotes = 0.0
+        last_hist = time.time()
+        last_cold = time.time()
+        while not self._stop.is_set() and (time.time() - started) < 300.0:
+            now_ts = time.time()
+            if now_ts - last_quotes >= 1.5:
+                self._poll_live_quotes()
+                last_quotes = now_ts
+            if now_ts - last_hist >= 30.0:
+                self._hydrate_real_data()
+                last_hist = now_ts
+            if now_ts - last_cold >= COLD_POLL_INTERVAL_S:
+                self._poll_cold_rest()
+                last_cold = now_ts
+            self._stop.wait(0.5)
+
     def _run_schwab_session(self) -> None:
         """Connect schwabdev Stream in this worker thread and manage hot subscriptions."""
         import schwabdev
@@ -1037,6 +1061,10 @@ class SchwabStreamWorker:
         if creds is None:
             raise RuntimeError("Missing Schwab credentials")
         client = schwab._client(creds)
+        can_ws, ws_reason = self._can_stream(client)
+        if not can_ws:
+            self._run_rest_realtime_loop(ws_reason)
+            return
         streamer = getattr(client, "stream", None)
         if callable(streamer):
             streamer = streamer()

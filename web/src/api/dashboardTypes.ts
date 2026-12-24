@@ -3,8 +3,9 @@ export interface DashboardState {
   ticker: string;
   unit: string;
   basis: number;
+  unit_transforms?: Record<string, { scale: number; offset: number; tick_step: number }>;
   stream: {
-    mode: "ws_live" | "rest_fallback" | "demo";
+    mode: "ws_live" | "rest_realtime" | "rest_fallback" | "free_realtime" | "demo";
     ws_connected: boolean;
     subscribed_options: number;
     subscribed_equities: number;

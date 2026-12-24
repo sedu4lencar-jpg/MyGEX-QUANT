@@ -223,7 +223,15 @@ export default function MacroSparklines({ data, windowVal, liveMode, onChangeWin
           const meta = MACRO_META[k] ?? { sub: item?.proxy ?? "", decimals: 2 };
           const pts = item?.points ?? [];
           const last = item?.last ?? (pts.length ? pts[pts.length - 1].value : null);
-          const p15 = pts.length >= 4 ? pts[pts.length - 4].value : (pts[0]?.value ?? last);
+          const lastTsMs = pts.length ? new Date(pts[pts.length - 1].ts).getTime() : 0;
+          const cutoff15 = lastTsMs ? lastTsMs - 15 * 60 * 1000 : 0;
+          let p15 = pts[0]?.value ?? last;
+          for (let idx = pts.length - 1; idx >= 0; idx--) {
+            if (new Date(pts[idx].ts).getTime() <= cutoff15) {
+              p15 = pts[idx].value;
+              break;
+            }
+          }
           const pd1 = pts[0]?.value ?? last;
           const d15 = last != null && p15 ? (meta.isBps ? (last - p15) * 100.0 : ((last / p15) - 1.0) * 100.0) : 0;
           const dD1 = last != null && pd1 ? (meta.isBps ? (last - pd1) * 100.0 : ((last / pd1) - 1.0) * 100.0) : (item?.change_pct ?? 0);

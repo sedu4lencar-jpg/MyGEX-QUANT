@@ -66,14 +66,22 @@ def fetch_yahoo_history(symbol: str, interval: str = "5m", range_str: str = "5d"
             if c is None:
                 continue
             c_f = float(c)
-            bars.append({
-                "time": int(ts),
+            t_sec = (int(ts) // 60) * 60 if interval == "1m" else int(ts)
+            bar = {
+                "time": t_sec,
                 "o": round(float(o if o is not None else c_f), 2),
                 "h": round(float(h if h is not None else c_f), 2),
                 "l": round(float(l if l is not None else c_f), 2),
                 "c": round(c_f, 2),
                 "v": int(v or 1),
-            })
+            }
+            if bars and bars[-1]["time"] == t_sec:
+                bars[-1]["h"] = max(bars[-1]["h"], bar["h"])
+                bars[-1]["l"] = min(bars[-1]["l"], bar["l"])
+                bars[-1]["c"] = bar["c"]
+                bars[-1]["v"] = max(bars[-1]["v"], bar["v"])
+            else:
+                bars.append(bar)
 
         return {
             "price": float(meta["regularMarketPrice"]) if meta.get("regularMarketPrice") is not None else (bars[-1]["c"] if bars else None),

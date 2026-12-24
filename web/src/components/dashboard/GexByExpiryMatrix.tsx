@@ -3,6 +3,9 @@ import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
 const fmtGex = (v: number) => {
@@ -35,7 +38,7 @@ function cellBg(v: number, maxAbs: number, isMaxCol: boolean): React.CSSProperti
   };
 }
 
-export default function GexByExpiryMatrix({ state }: Props) {
+export default function GexByExpiryMatrix({ state, unit, unitOptions, onSelectUnit }: Props) {
   const [narrowZoom, setNarrowZoom] = useState(false);
   const mat = state.gex_by_expiry_matrix;
   if (!mat || !mat.rows.length) return null;
@@ -100,11 +103,26 @@ export default function GexByExpiryMatrix({ state }: Props) {
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> GEX por vencimento{" "}
+        <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span className="op-drag-dots">⋮⋮</span> GEX por vencimento ({unit ?? state.unit}){" "}
           <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>
-            GEX líquido de cada strike em cada vencimento ($ por 1%) · ±{narrowZoom ? "1.2%" : "2.5%"} do preço · contorno = maior da coluna
+            ±{narrowZoom ? "1.2%" : "2.5%"} do preço
           </span>
+          {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+            <span style={{ display: "inline-flex", gap: 3 }}>
+              {unitOptions.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  className={`op-pill ${(unit ?? state.unit) === u ? "active" : ""}`}
+                  style={{ padding: "1px 5px", fontSize: 9.5 }}
+                  onClick={() => onSelectUnit(u)}
+                >
+                  {u}
+                </button>
+              ))}
+            </span>
+          )}
         </span>
         <div className="op-toolbar-group">
           <button type="button" className={`op-pill ${narrowZoom ? "active" : ""}`} onClick={() => setNarrowZoom(true)}>Zoom ±1.2%</button>

@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -80,9 +80,11 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             WORKER.ensure_ticker_hydrated(tk)
         except Exception:
             pass
-    if not config.is_demo() and not st.chains.get(tk):
+    has_valid = any(getattr(r, "valid", False) and r.iv > 0 for r in (st.chains.get(tk) or {}).values())
+    if not config.is_demo() and not has_valid:
         try:
-            service.cached_chain(tk)
+            ch, _, _ = service.cached_chain(tk)
+            st.sync_from_chain(ch)
         except Exception:
             pass
     u_req = (unit or tk).strip().upper()
@@ -622,11 +624,38 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     open_d = float(_px(open_px))
     prev_close_d = float(_px(prev_close_px))
 
+    unit_transforms: dict[str, dict[str, float]] = {
+        tk: {"scale": 1.0, "offset": 0.0, "tick_step": 0.01},
+    }
+    if tk == "QQQ":
+        r_ndx = ndx_spot / max(spot, 1e-6)
+        unit_transforms["NDX"] = {"scale": r_ndx, "offset": 0.0, "tick_step": 0.01}
+        unit_transforms["MNQ"] = {"scale": r_ndx, "offset": nq_spot - ndx_spot, "tick_step": 0.25}
+        unit_transforms["NQ"] = {"scale": r_ndx, "offset": nq_spot - ndx_spot, "tick_step": 0.25}
+    elif tk == "NDX":
+        unit_transforms["QQQ"] = {"scale": qqq_spot / max(spot, 1e-6), "offset": 0.0, "tick_step": 0.01}
+        unit_transforms["MNQ"] = {"scale": 1.0, "offset": nq_spot - spot, "tick_step": 0.25}
+        unit_transforms["NQ"] = {"scale": 1.0, "offset": nq_spot - spot, "tick_step": 0.25}
+    elif tk == "SPY":
+        r_spx = spx_spot / max(spot, 1e-6)
+        unit_transforms["SPX"] = {"scale": r_spx, "offset": 0.0, "tick_step": 0.01}
+        unit_transforms["MES"] = {"scale": r_spx, "offset": es_spot - spx_spot, "tick_step": 0.25}
+        unit_transforms["ES"] = {"scale": r_spx, "offset": es_spot - spx_spot, "tick_step": 0.25}
+    elif tk == "SPX":
+        unit_transforms["SPY"] = {"scale": spy_spot / max(spot, 1e-6), "offset": 0.0, "tick_step": 0.01}
+        unit_transforms["MES"] = {"scale": 1.0, "offset": es_spot - spot, "tick_step": 0.25}
+        unit_transforms["ES"] = {"scale": 1.0, "offset": es_spot - spot, "tick_step": 0.25}
+    else:
+        for sec_name, sec_cfg in st.cfg.get("secondary_assets", {}).items():
+            if sec_cfg["etf"] == tk:
+                unit_transforms[sec_name] = {"scale": float(sec_cfg["ratio"]), "offset": 0.0, "tick_step": 0.01}
+
     return {
         "timestamp": now_utc.isoformat(),
         "ticker": tk,
         "unit": display_unit,
         "basis": basis,
+        "unit_transforms": unit_transforms,
         "stream": stream_status,
         "kpis": {
             "spot": display_spot,
@@ -755,19 +784,25 @@ def dashboard_state(
 
 @router.get("/api/dashboard/sparklines")
 def dashboard_sparklines(window: str = Query("4h", pattern="^(1h|4h|24h)$")):
-    n_pts = {"1h": 12, "4h": 48, "24h": 288}[window]
+    win_sec = {"1h": 3600, "4h": 14400, "24h": 86400}[window]
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(seconds=win_sec)
+    cutoff_iso = cutoff_dt.isoformat()
     st = WORKER.state
     with st._lock:
         out = {}
         for key, meta in st.cfg["macro_proxies"].items():
-            pts = st.macro_history.get(key, [])[-n_pts:]
+            all_pts = st.macro_history.get(key, [])
+            pts = [p for p in all_pts if str(p.get("ts", "")) >= cutoff_iso]
+            if len(pts) < 4:
+                fallback_n = {"1h": 12, "4h": 48, "24h": 288}[window]
+                pts = all_pts[-fallback_n:]
             out[key] = {
                 "label": meta["label"],
                 "proxy": meta["symbol"],
                 "invert": meta["invert"],
                 "points": pts,
                 "last": pts[-1]["value"] if pts else None,
-                "change_pct": round((pts[-1]["value"] / pts[0]["value"] - 1.0) * 100.0, 2) if len(pts) >= 2 else 0.0,
+                "change_pct": round((pts[-1]["value"] / pts[0]["value"] - 1.0) * 100.0, 2) if len(pts) >= 2 and pts[0]["value"] else 0.0,
             }
     return {"window": window, "series": out}
 

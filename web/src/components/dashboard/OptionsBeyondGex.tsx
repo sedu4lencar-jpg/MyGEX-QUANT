@@ -2,6 +2,9 @@ import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
 const fmtUsd = (v: number) => {
@@ -19,7 +22,7 @@ const fmtPrem = (v: number) => {
   return `$${v.toFixed(0)}`;
 };
 
-export default function OptionsBeyondGex({ state }: Props) {
+export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUnit }: Props) {
   const bg = state.beyond_gex;
   if (!bg) return null;
 
@@ -40,11 +43,26 @@ export default function OptionsBeyondGex({ state }: Props) {
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <div className="op-card">
         <div className="op-card-header">
-          <span className="op-drag-handle">
-            <span className="op-drag-dots">⋮⋮</span> Opções além do GEX{" "}
+          <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <span className="op-drag-dots">⋮⋮</span> Opções além do GEX ({unit ?? state.unit}){" "}
             <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>
-              volatilidade implícita, skew, exposições dos dealers e fluxo de opções
+              IV, skew, DEX, Vanna, Charm e fluxo
             </span>
+            {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+              <span style={{ display: "inline-flex", gap: 3 }}>
+                {unitOptions.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    className={`op-pill ${(unit ?? state.unit) === u ? "active" : ""}`}
+                    style={{ padding: "1px 5px", fontSize: 9.5 }}
+                    onClick={() => onSelectUnit(u)}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </span>
+            )}
           </span>
         </div>
         <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: 8 }}>

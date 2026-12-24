@@ -3,6 +3,9 @@ import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
 const fmtCompact = (v: number) => {
@@ -13,7 +16,7 @@ const fmtCompact = (v: number) => {
   return v.toFixed(0);
 };
 
-export default function DashboardFooter({ state }: Props) {
+export default function DashboardFooter({ state, unit, unitOptions, onSelectUnit }: Props) {
   const [rangePct, setRangePct] = useState<2 | 5>(5);
   const [panShift, setPanShift] = useState<number>(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -66,11 +69,26 @@ export default function DashboardFooter({ state }: Props) {
       <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
         <div className="op-card">
           <div className="op-card-header">
-            <span className="op-drag-handle">
-              <span className="op-drag-dots">⋮⋮</span> GEX por strike{" "}
+            <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span className="op-drag-dots">⋮⋮</span> GEX por strike ({unit ?? state.unit}){" "}
               <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>
                 ±{rangePct}% · {hovered ? `${hovered.strike.toFixed(0)}: ${fmtCompact(hovered.net_gex)}` : "passe o mouse"}
               </span>
+              {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+                <span style={{ display: "inline-flex", gap: 3 }}>
+                  {unitOptions.map((u) => (
+                    <button
+                      key={u}
+                      type="button"
+                      className={`op-pill ${(unit ?? state.unit) === u ? "active" : ""}`}
+                      style={{ padding: "1px 5px", fontSize: 9.5 }}
+                      onClick={() => onSelectUnit(u)}
+                    >
+                      {u}
+                    </button>
+                  ))}
+                </span>
+              )}
             </span>
             <div className="op-toolbar-group">
               <button type="button" className={`op-pill ${rangePct === 2 ? "active" : ""}`} onClick={() => { setRangePct(2); setPanShift(0); }}>±2%</button>
