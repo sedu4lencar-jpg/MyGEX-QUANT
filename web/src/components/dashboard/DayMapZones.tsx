@@ -1,26 +1,11 @@
-import { useRef, useState } from "react";
 import type { DashboardState, KeyZoneItem } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
-  onFreeze: () => void;
 }
 
-export default function DayMapZones({ state, onFreeze }: Props) {
+export default function DayMapZones({ state }: Props) {
   const { day_map, zones, comparison, published_label } = state;
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const [extRef, setExtRef] = useState<Record<string, number> | null>(null);
-
-  const handleImportJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const txt = await file.text();
-      setExtRef(JSON.parse(txt));
-    } catch {
-      /* ignore invalid JSON */
-    }
-  };
 
   const renderZoneGroup = (title: string, list: KeyZoneItem[], dotColor: string) => (
     <div style={{ marginBottom: 6 }}>
@@ -80,15 +65,7 @@ export default function DayMapZones({ state, onFreeze }: Props) {
         <span className="op-drag-handle">
           <span className="op-drag-dots">⋮⋮</span> Mapa do dia · {published_label} × AO VIVO
         </span>
-        <div className="op-toolbar-group">
-          <button type="button" className="op-btn" onClick={onFreeze}>
-            Congelar Agora
-          </button>
-          <button type="button" className="op-btn" onClick={() => fileRef.current?.click()}>
-            Importar JSON Ref.
-          </button>
-          <input ref={fileRef} type="file" accept=".json" style={{ display: "none" }} onChange={handleImportJson} />
-        </div>
+        <span className="op-badge ok">PUBLICADO {published_label}</span>
       </div>
 
       {/* 8 Metrics */}
@@ -147,9 +124,8 @@ export default function DayMapZones({ state, onFreeze }: Props) {
             </thead>
             <tbody>
               {comparison.map((c) => {
-                const pubVal = extRef && typeof extRef[c.key] === "number" ? extRef[c.key] : c.published;
-                const delta =
-                  typeof pubVal === "number" && typeof c.live === "number" ? c.live - pubVal : c.delta;
+                const pubVal = c.published;
+                const delta = c.delta;
                 return (
                   <tr key={c.key}>
                     <td>{c.label}</td>

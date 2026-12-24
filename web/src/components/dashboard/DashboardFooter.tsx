@@ -20,8 +20,10 @@ export default function DashboardFooter({ state, whatIf }: Props) {
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">⋮⋮ GEX por Strike ±5% · Matriz What-If · Direção Macro</span>
-        <span className="op-muted">Modelo BSM Vetorizado (Covariância &amp; Beta)</span>
+        <span className="op-drag-handle">
+          <span className="op-drag-dots">⋮⋮</span> GEX por strike ±5% · What-If · Direção macro
+        </span>
+        <span className="op-badge ok">AO VIVO</span>
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1.1fr", gap: 12, flex: 1, overflow: "hidden" }}>
         {/* 1. GEX por strike +-5% */}

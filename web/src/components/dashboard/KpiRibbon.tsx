@@ -103,7 +103,11 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
           <span style={{ fontSize: 12 }} className="op-muted">{kpis.roro.regime}</span>
         </div>
         <div className="op-kpi-sub">
-          Compósito β: {state.synthetic_macro?.synthetic_composite_z ?? 0}σ
+          {kpis.roro.regime === "Risk-on"
+            ? "VIX ↓ · Dólar ↓ · apetite a risco"
+            : kpis.roro.regime === "Risk-off"
+            ? "VIX ↑ · Dólar ↑ · aversão a risco"
+            : "Dólar / Juros / VIX mistos"}
         </div>
       </div>
 

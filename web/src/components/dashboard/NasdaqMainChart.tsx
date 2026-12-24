@@ -206,11 +206,6 @@ export default function NasdaqMainChart({ state }: Props) {
             {p}
           </button>
         ))}
-        {showFolegoOverlay && (
-          <span className="op-badge warn" style={{ marginLeft: "auto" }}>
-            Fôlego M1: {state.kpis.regime} · σ_dia {state.day_map.sigma_day.toFixed(1)} pts
-          </span>
-        )}
       </div>
 
       <div style={{ display: "flex", gap: 8, flex: 1, minHeight: 360 }}>

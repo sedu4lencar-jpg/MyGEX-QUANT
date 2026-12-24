@@ -15,17 +15,17 @@ import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v1";
+const LAYOUT_KEY = "gexlab.painel.layout.v2";
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "sparklines", x: 0, y: 0, w: 12, h: 4, minH: 3 },
   { i: "risk_sectors", x: 0, y: 4, w: 12, h: 6, minH: 5 },
   { i: "main_chart", x: 0, y: 10, w: 8, h: 11, minH: 8 },
   { i: "heatmap", x: 8, y: 10, w: 4, h: 11, minH: 8 },
-  { i: "folego", x: 0, y: 21, w: 7, h: 6, minH: 5 },
-  { i: "ruler", x: 7, y: 21, w: 5, h: 6, minH: 5 },
-  { i: "day_map", x: 0, y: 27, w: 12, h: 9, minH: 7 },
-  { i: "footer", x: 0, y: 36, w: 12, h: 8, minH: 6 },
+  { i: "folego", x: 0, y: 21, w: 12, h: 5, minH: 4 },
+  { i: "ruler", x: 0, y: 26, w: 4, h: 8, minH: 6 },
+  { i: "day_map", x: 4, y: 26, w: 8, h: 8, minH: 6 },
+  { i: "footer", x: 0, y: 34, w: 12, h: 7, minH: 6 },
 ];
 
 function readLayout(): Layout {
@@ -39,9 +39,8 @@ function readLayout(): Layout {
 }
 
 export default function PainelOperacional() {
-  const [ticker, setTicker] = useState<"NDX" | "SPX" | "GLD" | "SLV" | "IBIT">("NDX");
+  const ticker = "NDX";
   const [unit, setUnit] = useState<"NDX" | "NQ">("NDX");
-  const [positions, setPositions] = useState<"oi" | "oi_vol">("oi");
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
   const [customizing, setCustomizing] = useState(false);
@@ -56,7 +55,7 @@ export default function PainelOperacional() {
   const loadAll = useCallback(async () => {
     try {
       const [st, sp, fol, wf] = await Promise.all([
-        api.dashboardState(ticker, ticker === "NDX" ? unit : ticker, positions),
+        api.dashboardState(ticker, unit, "oi"),
         api.dashboardSparklines(sparkWin),
         api.dashboardFolego(ticker),
         api.dashboardWhatIf(ticker),
@@ -66,9 +65,9 @@ export default function PainelOperacional() {
       setFolego(fol);
       setWhatIf(wf);
     } catch {
-      /* handled by empty/fallback state */
+      /* handled by empty state */
     }
-  }, [ticker, unit, positions, sparkWin]);
+  }, [unit, sparkWin]);
 
   useEffect(() => {
     loadAll();
@@ -85,41 +84,26 @@ export default function PainelOperacional() {
     }
   };
 
-  const handleFreeze = async () => {
-    await api.dashboardFreeze(ticker, ticker === "NDX" ? unit : ticker);
-    await loadAll();
-  };
-
   return (
     <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
-      <div className="op-toolbar">
-        <div className="op-toolbar-group">
-          <strong style={{ fontSize: 14 }}>Painel Operacional Quantitativo</strong>
-          {(["NDX", "SPX", "GLD", "SLV", "IBIT"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              className={`op-pill ${ticker === t ? "active" : ""}`}
-              onClick={() => setTicker(t)}
-            >
-              {t}
-            </button>
-          ))}
-          <button
-            type="button"
-            className={`op-pill ${positions === "oi_vol" ? "active" : ""}`}
-            onClick={() => setPositions((p) => (p === "oi" ? "oi_vol" : "oi"))}
-          >
-            {positions === "oi" ? "OI Puro" : "OI + Vol"}
-          </button>
+      <div className="op-toolbar" style={{ justifyContent: "space-between" }}>
+        <div className="op-toolbar-group" style={{ fontSize: 11.5 }}>
+          <span className="op-muted" style={{ fontWeight: 700, letterSpacing: "0.04em" }}>
+            PAINEL NASDAQ OPERACIONAL
+          </span>
+          {state && (
+            <span className={`op-badge ${state.kpis.regime === "+GAMMA" ? "ok" : "on"}`}>
+              {state.kpis.regime}
+            </span>
+          )}
+          {state && (
+            <span className="op-muted">
+              Flip {state.kpis.flip_live?.toFixed(2) ?? "—"} · VWAP {state.kpis.vwap.toFixed(2)}
+            </span>
+          )}
         </div>
 
         <div className="op-toolbar-group">
-          {state && (
-            <span className={`op-badge ${state.stream.ws_connected ? "ok" : "warn"}`}>
-              Feed: {state.stream.mode.toUpperCase()}
-            </span>
-          )}
           <button
             type="button"
             className={`op-btn ${customizing ? "active" : ""}`}
@@ -141,7 +125,7 @@ export default function PainelOperacional() {
 
       {!state ? (
         <div className="op-card" style={{ padding: 32, textAlign: "center" }}>
-          Carregando Painel Operacional...
+          Carregando Painel Nasdaq Operacional...
         </div>
       ) : (
         <>
@@ -195,7 +179,7 @@ export default function PainelOperacional() {
             </div>
 
             <div key="day_map">
-              <DayMapZones state={state} onFreeze={handleFreeze} />
+              <DayMapZones state={state} />
             </div>
 
             <div key="footer">
