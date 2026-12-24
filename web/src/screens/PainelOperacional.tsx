@@ -3,7 +3,7 @@ import { ResponsiveGridLayout, useContainerWidth, type Layout, type LayoutItem }
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
 import { api } from "../api/client";
-import type { DashboardState, FolegoResponse, SparklineSeries, WhatIfResponse } from "../api/dashboardTypes";
+import type { DashboardState, FolegoResponse, SparklineSeries } from "../api/dashboardTypes";
 import KpiRibbon from "../components/dashboard/KpiRibbon";
 import MacroSparklines from "../components/dashboard/MacroSparklines";
 import RiskSectorsMegacaps from "../components/dashboard/RiskSectorsMegacaps";
@@ -15,7 +15,7 @@ import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v3";
+const LAYOUT_KEY = "gexlab.painel.layout.v4";
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "sparklines", x: 0, y: 0, w: 12, h: 4, minH: 3 },
@@ -50,20 +50,17 @@ export default function PainelOperacional() {
   const [state, setState] = useState<DashboardState | null>(null);
   const [sparklines, setSparklines] = useState<SparklineSeries | null>(null);
   const [folego, setFolego] = useState<FolegoResponse | null>(null);
-  const [whatIf, setWhatIf] = useState<WhatIfResponse | null>(null);
 
   const loadAll = useCallback(async () => {
     try {
-      const [st, sp, fol, wf] = await Promise.all([
+      const [st, sp, fol] = await Promise.all([
         api.dashboardState(ticker, unit, "oi"),
         api.dashboardSparklines(sparkWin),
         api.dashboardFolego(ticker),
-        api.dashboardWhatIf(ticker),
       ]);
       setState(st);
       setSparklines(sp);
       setFolego(fol);
-      setWhatIf(wf);
     } catch {
       /* handled by empty state */
     }
@@ -86,41 +83,23 @@ export default function PainelOperacional() {
 
   return (
     <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
-      <div className="op-toolbar" style={{ justifyContent: "space-between" }}>
-        <div className="op-toolbar-group" style={{ fontSize: 11.5 }}>
-          <span className="op-muted" style={{ fontWeight: 700, letterSpacing: "0.04em" }}>
-            PAINEL NASDAQ OPERACIONAL
-          </span>
-          {state && (
-            <span className={`op-badge ${state.kpis.regime === "+GAMMA" ? "ok" : "on"}`}>
-              {state.kpis.regime}
-            </span>
-          )}
-          {state && (
-            <span className="op-muted">
-              Flip {state.kpis.flip_live?.toFixed(2) ?? "—"} · VWAP {state.kpis.vwap.toFixed(2)}
-            </span>
-          )}
-        </div>
-
-        <div className="op-toolbar-group">
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 }}>
+        <button
+          type="button"
+          className={`op-btn ${customizing ? "active" : ""}`}
+          onClick={() => setCustomizing((c) => !c)}
+        >
+          {customizing ? "Salvar layout" : "Personalizar layout"}
+        </button>
+        {customizing && (
           <button
             type="button"
-            className={`op-btn ${customizing ? "active" : ""}`}
-            onClick={() => setCustomizing((c) => !c)}
+            className="op-btn"
+            onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
           >
-            {customizing ? "Salvar layout" : "Personalizar layout"}
+            Resetar
           </button>
-          {customizing && (
-            <button
-              type="button"
-              className="op-btn"
-              onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
-            >
-              Resetar
-            </button>
-          )}
-        </div>
+        )}
       </div>
 
       {!state ? (
@@ -183,7 +162,7 @@ export default function PainelOperacional() {
             </div>
 
             <div key="footer">
-              <DashboardFooter state={state} whatIf={whatIf} />
+              <DashboardFooter state={state} />
             </div>
           </ResponsiveGridLayout>
         </>
