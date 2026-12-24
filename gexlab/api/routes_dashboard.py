@@ -871,15 +871,18 @@ async def dashboard_ws(websocket: WebSocket):
             st = WORKER.state
             tk = ticker.upper()
             with st._lock:
+                lb = st.candles_m1.get(tk, [{}])[-1] if st.candles_m1.get(tk) else {}
                 cur_sig = (
                     st.spots.get(tk),
                     st.status.last_ws_msg_ts,
                     st.status.last_rest_poll_ts,
                     len(st.candles_m1.get(tk, [])),
-                    st.candles_m1.get(tk, [{}])[-1].get("c") if st.candles_m1.get(tk) else None,
+                    lb.get("c"),
+                    lb.get("h"),
+                    lb.get("l"),
                 )
             now_m = asyncio.get_running_loop().time()
-            if cur_sig != last_sig or (now_m - last_sent_at) >= 2.0:
+            if cur_sig != last_sig or (now_m - last_sent_at) >= 1.5:
                 try:
                     payload = await asyncio.to_thread(_build_dashboard_state, ticker=ticker, unit=unit, positions=positions)
                     await websocket.send_text(json.dumps(payload))
@@ -889,6 +892,6 @@ async def dashboard_ws(websocket: WebSocket):
                     return
                 except Exception:
                     pass
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.25)
     except WebSocketDisconnect:
         return

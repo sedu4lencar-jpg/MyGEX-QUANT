@@ -123,10 +123,22 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
   useEffect(() => {
     if (!containerRef.current) return;
     const el = containerRef.current;
+    const fmtBrt = (utcSec: number, withDate = false) =>
+      new Date(utcSec * 1000).toLocaleTimeString("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        hour: "2-digit",
+        minute: "2-digit",
+        ...(withDate ? { day: "2-digit", month: "2-digit" } : {}),
+      });
+
     const chart = createChart(el, {
       layout: {
         background: { type: ColorType.Solid, color: "#0a0e17" },
         textColor: "#9fb0c7",
+      },
+      localization: {
+        locale: "pt-BR",
+        timeFormatter: (t: unknown) => fmtBrt(Number(t), true),
       },
       grid: {
         vertLines: { color: "#151d2b" },
@@ -146,7 +158,12 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
       },
       width: el.clientWidth,
       height: Math.max(el.clientHeight, 320),
-      timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
+      timeScale: {
+        timeVisible: true,
+        secondsVisible: false,
+        rightOffset: 6,
+        tickMarkFormatter: (t: unknown, markType: number) => fmtBrt(Number(t), markType <= 2),
+      },
     });
     const series = chart.addCandlestickSeries({
       upColor: "#22c55e",
@@ -168,9 +185,8 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
         setHoverInfo(null);
         return;
       }
-      const dt = new Date(Number(param.time) * 1000);
       setHoverInfo({
-        time: dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        time: fmtBrt(Number(param.time), false),
         open: d.open,
         high: d.high,
         low: d.low,

@@ -45,7 +45,7 @@ def fetch_coinbase_btc() -> float | None:
 def fetch_yahoo_history(symbol: str, interval: str = "5m", range_str: str = "5d") -> dict:
     """Fetch real OHLCV history and meta (price, prev_close, open) from Yahoo Finance v8 chart API."""
     try:
-        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval={interval}&range={range_str}"
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval={interval}&range={range_str}&includePrePost=true"
         r = httpx.get(url, headers={"User-Agent": "Edge-GEX-Lab/1.0"}, timeout=4.0)
         if r.status_code != 200:
             return {}
