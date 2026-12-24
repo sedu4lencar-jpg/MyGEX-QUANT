@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
 import { api } from "../../api/client";
 
@@ -6,24 +6,106 @@ interface Props {
   state: DashboardState;
 }
 
+const fmtGex = (v: number | undefined): string => {
+  if (v == null || Math.abs(v) < 1e3) return "";
+  const s = v >= 0 ? "+" : "-";
+  const a = Math.abs(v);
+  if (a >= 1e9) return `${s}${(a / 1e9).toFixed(1)}B`;
+  if (a >= 1e6) return `${s}${(a / 1e6).toFixed(0)}M`;
+  return `${s}${(a / 1e3).toFixed(0)}K`;
+};
+
+const fmtDiff = (d: number): string => {
+  const s = d >= 0 ? "+" : "";
+  return Math.abs(d) < 25 ? `${s}${d.toFixed(1)}` : `${s}${d.toFixed(0)}`;
+};
+
 export default function LevelRuler({ state }: Props) {
   const [copied, setCopied] = useState(false);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [zoomNarrow, setZoomNarrow] = useState(false);
   const { levels, kpis, day_map } = state;
-  const sigDay = Math.max(day_map.sigma_day, 1);
+  const sigDay = Math.max(day_map.sigma_day, 0.5);
+  const spot = kpis.spot;
 
-  const items = [
-    { label: "Call wall +14d", price: levels.cw_14d, color: "#16a34a" },
-    { label: "Call wall 0DTE", price: levels.cw_0dte, color: "#22c55e" },
-    { label: "G+", price: levels.g_plus, color: "#38bdf8" },
-    { label: "Max pain 0DTE", price: levels.max_pain, color: "#a855f7" },
-    { label: "Flip pub.", price: levels.gamma_flip, color: "#f59e0b" },
-    { label: "SPOT", price: kpis.spot, color: "#3b82f6", isSpot: true },
-    { label: "Put wall 0DTE", price: levels.pw_0dte, color: "#ef4444" },
-    { label: "Put wall 14d", price: levels.pw_14d, color: "#dc2626" },
-    { label: "G-", price: levels.g_minus, color: "#f97316" },
-  ]
-    .filter((x) => x.price != null)
-    .sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+  const gexByPrice = useMemo(() => {
+    const out = new Map<number, number>();
+    for (const g of state.gex_by_strike) {
+      out.set(Math.round(g.strike * 100), g.net_gex);
+    }
+    return out;
+  }, [state.gex_by_strike]);
+
+  const rawItems = useMemo(() => {
+    const base = [
+      { key: "cw14", label: "Call wall +14d", price: levels.cw_14d, color: "#22c55e" },
+      { key: "cw0", label: "Call wall 0DTE", price: levels.cw_0dte, color: "#4ade80" },
+      { key: "gp", label: "G+", price: levels.g_plus, color: "#38bdf8" },
+      { key: "mp", label: "Max pain 0DTE", price: levels.max_pain, color: "#c084fc" },
+      { key: "flip", label: "Flip pub.", price: levels.gamma_flip, color: "#f59e0b" },
+      { key: "pw0", label: "Put wall 0DTE", price: levels.pw_0dte, color: "#f87171" },
+      { key: "pw14", label: "Put wall 14d", price: levels.pw_14d, color: "#ef4444" },
+      { key: "gm", label: "G-", price: levels.g_minus, color: "#fb923c" },
+    ].filter((x): x is { key: string; label: string; price: number; color: string } => x.price != null);
+
+    if (!zoomNarrow) return base;
+    const band = Math.max(sigDay * 2.0, spot * 0.015);
+    const near = base.filter((x) => Math.abs(x.price - spot) <= band);
+    return near.length >= 2 ? near : base;
+  }, [levels, zoomNarrow, sigDay, spot]);
+
+  const positioned = useMemo(() => {
+    const allPrices = [...rawItems.map((x) => x.price), spot];
+    const pMin = Math.min(...allPrices);
+    const pMax = Math.max(...allPrices);
+    const span = Math.max(pMax - pMin, sigDay * 0.5, 0.5);
+    const pad = span * 0.08;
+    const topP = pMax + pad;
+    const botP = pMin - pad;
+    const height = 276;
+    const topPad = 18;
+    const botPad = 24;
+    const usable = height - topPad - botPad;
+
+    const yRaw = (p: number) => topPad + ((topP - p) / (topP - botP)) * usable;
+    const sorted = [...rawItems].sort((a, b) => b.price - a.price);
+
+    // Collision resolution so labels never overlap when strikes coincide (e.g. 680.00)
+    const minGap = 22;
+    const ys = sorted.map((it) => yRaw(it.price));
+    for (let i = 1; i < ys.length; i++) {
+      if (ys[i] - ys[i - 1] < minGap) {
+        ys[i] = ys[i - 1] + minGap;
+      }
+    }
+    const maxAllowed = height - botPad;
+    if (ys.length && ys[ys.length - 1] > maxAllowed) {
+      const overflow = ys[ys.length - 1] - maxAllowed;
+      for (let i = 0; i < ys.length; i++) ys[i] -= overflow;
+      for (let i = ys.length - 2; i >= 0; i--) {
+        if (ys[i + 1] - ys[i] < minGap) ys[i] = ys[i + 1] - minGap;
+      }
+    }
+
+    const maxAbsGex = Math.max(1, ...state.gex_by_strike.map((g) => Math.abs(g.net_gex)));
+    const rows = sorted.map((it, idx) => {
+      const gVal = gexByPrice.get(Math.round(it.price * 100));
+      const gFrac = gVal != null ? Math.min(1, Math.abs(gVal) / maxAbsGex) : 0.25;
+      return {
+        ...it,
+        y: ys[idx],
+        yTrue: yRaw(it.price),
+        gexStr: fmtGex(gVal),
+        gFrac,
+      };
+    });
+
+    const spotY = Math.max(topPad, Math.min(maxAllowed, yRaw(spot)));
+    const flipItem = rows.find((r) => r.key === "flip");
+    const flipY = flipItem ? flipItem.y : height * 0.55;
+
+    return { rows, spotY, flipY, height };
+  }, [rawItems, spot, sigDay, state.gex_by_strike, gexByPrice]);
 
   const handleCopyTv = async () => {
     try {
@@ -36,74 +118,129 @@ export default function LevelRuler({ state }: Props) {
     }
   };
 
+  const w = 440;
+  const axisX = 198;
+
   return (
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> Régua de níveis
+          <span className="op-drag-dots">⋮⋮</span> Régua de níveis{" "}
+          <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 9.5 }}>
+            {state.ticker} · {state.stream.mode === "ws_live" ? "SCHWAB AO VIVO" : state.stream.mode.toUpperCase()}
+          </span>
         </span>
-        <span className={`op-badge ${kpis.regime === "+GAMMA" ? "ok" : "on"}`}>{kpis.regime}</span>
+        <div className="op-toolbar-group">
+          <button
+            type="button"
+            className={`op-pill ${zoomNarrow ? "active" : ""}`}
+            onClick={() => setZoomNarrow((v) => !v)}
+            title="Alternar zoom próximo do preço"
+          >
+            {zoomNarrow ? "Zoom ±2σ" : "Todos"}
+          </button>
+          <span className={`op-badge ${kpis.regime === "+GAMMA" ? "ok" : "on"}`}>{kpis.regime}</span>
+        </div>
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", background: "#0a0f19", borderRadius: 6, padding: "6px 8px" }}>
-        {items.map((it) => {
-          const px = it.price ?? 0;
-          const diff = px - kpis.spot;
-          const z = diff / sigDay;
-          if (it.isSpot) {
+      <div style={{ flex: 1, overflow: "auto", background: "#080d16", border: "1px solid #151e2e", borderRadius: 6, padding: "4px 6px" }}>
+        <svg viewBox={`0 0 ${w} ${positioned.height}`} style={{ width: "100%", minHeight: positioned.height, display: "block" }}>
+          <defs>
+            <linearGradient id="rulerPosZone" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgba(16, 185, 129, 0.24)" />
+              <stop offset="100%" stopColor="rgba(16, 185, 129, 0.04)" />
+            </linearGradient>
+            <linearGradient id="rulerNegZone" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgba(239, 68, 68, 0.05)" />
+              <stop offset="100%" stopColor="rgba(239, 68, 68, 0.24)" />
+            </linearGradient>
+          </defs>
+
+          {/* Positive & negative gamma vertical spine bands */}
+          <rect x={axisX - 18} y="12" width="36" height={Math.max(4, positioned.flipY - 12)} fill="url(#rulerPosZone)" rx="4" />
+          <rect
+            x={axisX - 18}
+            y={positioned.flipY}
+            width="36"
+            height={Math.max(4, positioned.height - 20 - positioned.flipY)}
+            fill="url(#rulerNegZone)"
+            rx="4"
+          />
+          <line x1={axisX} y1="12" x2={axisX} y2={positioned.height - 20} stroke="#283548" strokeWidth="1.5" />
+
+          <text x={axisX} y={positioned.height - 6} textAnchor="middle" fill="#64748b" fontSize="8" fontFamily="JetBrains Mono" fontWeight="700">
+            {kpis.regime === "+GAMMA" ? "ZONA +GAMMA" : "ZONA -GAMMA"}
+          </text>
+
+          {/* Level rows with proportional GEX bars + collision-resolved labels */}
+          {positioned.rows.map((it, idx) => {
+            const diff = it.price - spot;
+            const z = diff / sigDay;
+            const isHov = hoverIdx === idx;
+            const barW = 10 + it.gFrac * 34;
             return (
-              <div
-                key={it.label}
-                style={{
-                  display: "flex",
-                  justifyContent: "center",
-                  margin: "4px 0",
-                }}
+              <g
+                key={it.key}
+                style={{ cursor: "pointer", opacity: hoverIdx != null && !isHov ? 0.5 : 1 }}
+                onMouseEnter={() => setHoverIdx(idx)}
+                onMouseLeave={() => setHoverIdx(null)}
               >
-                <span
-                  style={{
-                    background: "#e2e8f0",
-                    color: "#0f172a",
-                    fontFamily: "JetBrains Mono",
-                    fontWeight: 700,
-                    fontSize: 11,
-                    padding: "2px 10px",
-                    borderRadius: 4,
-                  }}
+                {/* Horizontal guide across spine */}
+                <line x1={axisX - barW} y1={it.y} x2={axisX + 24} y2={it.y} stroke={it.color} strokeOpacity={isHov ? 0.85 : 0.38} strokeWidth={isHov ? 1.5 : 1} />
+                {/* GEX bar extending left of spine */}
+                <rect x={axisX - barW} y={it.y - 3} width={barW} height="6" rx="2" fill={it.color} fillOpacity={isHov ? 0.5 : 0.26} />
+                {it.gexStr && (
+                  <text x="148" y={it.y + 3} textAnchor="end" fill={it.color} fontSize="8" fontFamily="JetBrains Mono" opacity="0.9">
+                    {it.gexStr}
+                  </text>
+                )}
+                {/* Spine marker dot */}
+                <circle cx={axisX} cy={it.y} r={isHov ? 3.8 : 2.8} fill={it.color} stroke="#080d16" strokeWidth="1" />
+                {/* Left label */}
+                <text
+                  x="104"
+                  y={it.y + 3.5}
+                  textAnchor="end"
+                  fill={it.color}
+                  fontSize="10"
+                  fontWeight="700"
+                  fontFamily="Inter, sans-serif"
                 >
-                  {px.toFixed(2)}
-                </span>
-              </div>
+                  {it.label}
+                </text>
+                {/* Right price + delta + sigma */}
+                <text x={axisX + 30} y={it.y + 3.5} fill="#f1f5f9" fontSize="10.5" fontWeight="700" fontFamily="JetBrains Mono">
+                  {it.price.toFixed(2)}
+                </text>
+                <text x={w - 8} y={it.y + 3.5} textAnchor="end" fill="#8b9bb4" fontSize="9.5" fontFamily="JetBrains Mono">
+                  {`${fmtDiff(diff)} · ${z >= 0 ? `+${z.toFixed(1)}` : z.toFixed(1)}σ`}
+                </text>
+              </g>
             );
-          }
-          return (
-            <div key={it.label} className="op-ruler-row">
-              <div style={{ textAlign: "right", color: it.color, fontWeight: 600 }}>{it.label}</div>
-              <div className="op-ruler-axis">
-                <div className="op-ruler-tick" style={{ background: it.color }} />
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
-                <span>{px.toFixed(2)}</span>
-                <span className="op-muted" style={{ fontSize: 9.5 }}>
-                  {diff >= 0 ? `+${diff.toFixed(0)}` : diff.toFixed(0)} · {z >= 0 ? `+${z.toFixed(1)}σ` : `${z.toFixed(1)}σ`}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+          })}
+
+          {/* Spot price pill across spine */}
+          <g>
+            <line x1={axisX - 54} y1={positioned.spotY} x2={axisX + 54} y2={positioned.spotY} stroke="#e2e8f0" strokeDasharray="3,2" strokeWidth="1" />
+            <rect x={axisX - 36} y={positioned.spotY - 9} width="72" height="18" rx="4" fill="#f8fafc" stroke="#38bdf8" strokeWidth="1" />
+            <text x={axisX} y={positioned.spotY + 3.5} textAnchor="middle" fill="#0f172a" fontSize="10.5" fontWeight="800" fontFamily="JetBrains Mono">
+              {spot.toFixed(2)}
+            </text>
+          </g>
+        </svg>
       </div>
 
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, fontSize: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, fontSize: 10, gap: 8, flexWrap: "wrap" }}>
         <div>
-          <div className="op-muted">REFERÊNCIA</div>
+          <div className="op-muted" style={{ fontSize: 9 }}>REFERÊNCIA</div>
           <div style={{ fontFamily: "JetBrains Mono" }}>
             {state.ticker === "SPY" || state.ticker === "SPX"
-              ? `SPY ${(levels.spy_spot ?? kpis.spot).toFixed(2)} · SPX ${(levels.spx_spot ?? kpis.spot).toFixed(2)}`
-              : `QQQ ${levels.qqq_spot.toFixed(2)} · NDX ${(levels.ndx_spot ?? kpis.spot).toFixed(2)}`}
+              ? `SPY ${(levels.spy_spot ?? spot).toFixed(2)} · SPX ${(levels.spx_spot ?? spot).toFixed(2)}`
+              : `QQQ ${levels.qqq_spot.toFixed(2)} · NDX ${(levels.ndx_spot ?? spot).toFixed(2)}`}
           </div>
         </div>
         <div>
-          <div className="op-muted">{state.ticker === "SPY" || state.ticker === "SPX" ? "RAZÃO S&P500/CADEIA" : "RAZÃO NAS100/CADEIA"}</div>
+          <div className="op-muted" style={{ fontSize: 9 }}>{state.ticker === "SPY" || state.ticker === "SPX" ? "RAZÃO S&P500/CADEIA" : "RAZÃO NAS100/CADEIA"}</div>
           <div style={{ fontFamily: "JetBrains Mono" }}>{levels.ratio_nq_chain.toFixed(4)}</div>
         </div>
         <button type="button" className={`op-btn ${copied ? "active" : "primary"}`} onClick={handleCopyTv}>
