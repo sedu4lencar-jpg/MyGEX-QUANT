@@ -21,7 +21,7 @@ export default function NasdaqMainChart({ state }: Props) {
 
   const [winLabel, setWinLabel] = useState("6h");
   const [showGexProfile, setShowGexProfile] = useState(true);
-  const [showFolegoOverlay, setShowFolegoOverlay] = useState(true);
+  const [showFolegoOverlay, setShowFolegoOverlay] = useState(false);
   const [soundAlert, setSoundAlert] = useState(false);
   const [activePills, setActivePills] = useState<Record<string, boolean>>({
     NIVEIS: true,
