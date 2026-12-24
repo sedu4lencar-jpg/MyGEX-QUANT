@@ -76,3 +76,35 @@ def test_wall_spot_hysteresis_ignores_penny_wiggles():
     # Confirmed move >= max(0.75 * step, 0.2% * spot) after 60s updates cleanly
     assert st.get_wall_spot("QQQ", 684.50, strike_step=1.0, now_ts=t0 + 65.0) == 684.50
 
+
+def test_stabilize_daily_levels_locks_until_relevant_shift():
+    import numpy as np
+    from gexlab.core.greeks import compute_exposures
+
+    st = HybridMarketState(demo=False)
+    t0 = 1_700_000_000.0
+    strikes = np.array([675.0, 680.0, 683.0, 685.0])
+    K = np.concatenate([strikes, strikes])
+    ic = np.array([True] * 4 + [False] * 4)
+    T = np.full(8, 1.0 / 365.0)
+    sig = np.full(8, 0.18)
+
+    # Initial lock: Put wall 675, Call wall 685, flip 674.8
+    oi1 = np.array([500.0, 2000.0, 6000.0, 12000.0, 15000.0, 4000.0, 1000.0, 200.0])
+    exp1 = compute_exposures(682.0, K, T, sig, oi1, ic)
+    lv1 = st.stabilize_daily_levels("QQQ", "oi", "2026-12-24", 682.0, 1.0, exp1, exp1, 674.8, now_ts=t0)
+    assert lv1["cw_0dte"] == 685.0 and lv1["pw_0dte"] == 675.0 and lv1["gamma_flip"] == 674.8
+
+    # Minor change (683 only +10% stronger than 685) stays locked even after 10 minutes
+    oi_minor = np.array([500.0, 2000.0, 13200.0, 12000.0, 15000.0, 16000.0, 1000.0, 200.0])
+    exp_minor = compute_exposures(682.2, K, T, sig, oi_minor, ic)
+    lv2 = st.stabilize_daily_levels("QQQ", "oi", "2026-12-24", 682.2, 1.0, exp_minor, exp_minor, 675.1, now_ts=t0 + 600.0)
+    assert lv2["cw_0dte"] == 685.0 and lv2["pw_0dte"] == 675.0 and lv2["gamma_flip"] == 674.8
+
+    # Dominant shift (+50% stronger at 683 & 680) after >= 300s unlocks cleanly
+    oi_dom = np.array([500.0, 2000.0, 20000.0, 12000.0, 15000.0, 25000.0, 1000.0, 200.0])
+    exp_dom = compute_exposures(681.5, K, T, sig, oi_dom, ic)
+    lv3 = st.stabilize_daily_levels("QQQ", "oi", "2026-12-24", 681.5, 1.0, exp_dom, exp_dom, 677.5, now_ts=t0 + 600.0)
+    assert lv3["cw_0dte"] == 683.0 and lv3["pw_0dte"] == 680.0 and lv3["gamma_flip"] == 677.5
+
+

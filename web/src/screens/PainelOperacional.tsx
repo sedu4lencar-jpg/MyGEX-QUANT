@@ -67,8 +67,13 @@ function unitOptionsFor(t: string): string[] {
   return [u];
 }
 
-function defaultUnitFor(t: string): string {
-  return t.toUpperCase();
+function defaultUnitFor(t: string, panelKey?: string): string {
+  const u = t.toUpperCase();
+  if (panelKey === "iv_band") {
+    if (u === "QQQ" || u === "NDX") return "MNQ";
+    if (u === "SPY" || u === "SPX") return "MES";
+  }
+  return u;
 }
 
 export default function PainelOperacional({
@@ -91,7 +96,11 @@ export default function PainelOperacional({
     (panelKey: string) => {
       const saved = panelUnits[`${ticker}:${panelKey}`];
       if (saved && unitOptions.includes(saved)) return saved;
-      return unitOptions.includes(globalUnit) ? globalUnit : defaultUnitFor(ticker);
+      if (panelKey === "iv_band") {
+        const panelDef = defaultUnitFor(ticker, panelKey);
+        if (unitOptions.includes(panelDef)) return panelDef;
+      }
+      return unitOptions.includes(globalUnit) ? globalUnit : defaultUnitFor(ticker, panelKey);
     },
     [panelUnits, ticker, unitOptions, globalUnit]
   );

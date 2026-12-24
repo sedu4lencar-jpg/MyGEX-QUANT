@@ -113,6 +113,7 @@ class HybridMarketState:
         self._etf_macro_anchor: dict[str, tuple[float, float]] = {}
         self._eq_15m_anchor: dict[str, tuple[float, float]] = {}
         self._wall_anchor: dict[str, tuple[float, float]] = {}
+        self._daily_level_lock: dict[tuple[str, str, str], dict[str, float | None]] = {}
 
         use_demo = config.is_demo() if demo is None else demo
         if use_demo:
@@ -301,6 +302,98 @@ class HybridMarketState:
                 self._wall_anchor[tk_u] = (spot, now_t)
                 return spot
             return prev_s
+
+    def clear_daily_lock(self, ticker: str | None = None) -> None:
+        with self._lock:
+            if ticker is None:
+                self._daily_level_lock.clear()
+                self._wall_anchor.clear()
+            else:
+                tk_u = ticker.upper()
+                for k in [k for k in self._daily_level_lock if k[1] == tk_u]:
+                    self._daily_level_lock.pop(k, None)
+                self._wall_anchor.pop(tk_u, None)
+
+    def stabilize_daily_levels(
+        self,
+        ticker: str,
+        positions: str,
+        ny_day_str: str,
+        spot: float,
+        strike_step: float,
+        exp0,
+        exp14,
+        raw_flip: float | None,
+        now_ts: float | None = None,
+    ) -> dict[str, float | None]:
+        """Lock daily Gamma levels (Call/Put Walls 0DTE/14d and Gamma Flip) and only change on relevant events."""
+        now_t = time.time() if now_ts is None else now_ts
+        key = (ny_day_str, ticker.upper(), positions)
+        brk_buf = max(strike_step * 0.75, spot * 0.0025)
+        flip_buf = max(strike_step * 0.50, spot * 0.0020)
+
+        def _pin_strength(exp, strike: float | None, side: str) -> float:
+            if exp is None or strike is None or exp.strikes.size == 0:
+                return 0.0
+            arr = exp.pin_call_gex if side == "call" else exp.pin_put_gex
+            if arr is None or arr.size != exp.strikes.size:
+                arr = exp.call_gex if side == "call" else exp.put_gex
+            diffs = np.abs(exp.strikes - strike)
+            idx = int(np.argmin(diffs))
+            return float(abs(arr[idx])) if diffs[idx] <= max(strike_step * 0.25, 0.05) else 0.0
+
+        with self._lock:
+            cur = self._daily_level_lock.get(key)
+            if cur is None:
+                cur = {
+                    "cw_0dte": exp0.call_wall,
+                    "pw_0dte": exp0.put_wall,
+                    "cw_14d": exp14.call_wall,
+                    "pw_14d": exp14.put_wall,
+                    "gamma_flip": raw_flip,
+                    "cw_0dte_ts": now_t,
+                    "pw_0dte_ts": now_t,
+                    "cw_14d_ts": now_t,
+                    "pw_14d_ts": now_t,
+                    "flip_ts": now_t,
+                }
+                self._daily_level_lock[key] = cur
+                return {k: cur[k] for k in ("cw_0dte", "pw_0dte", "cw_14d", "pw_14d", "gamma_flip")}
+
+            for name, exp, side in (
+                ("cw_0dte", exp0, "call"),
+                ("pw_0dte", exp0, "put"),
+                ("cw_14d", exp14, "call"),
+                ("pw_14d", exp14, "put"),
+            ):
+                cand = exp.call_wall if side == "call" else exp.put_wall
+                locked = cur[name]
+                if locked is None and cand is not None:
+                    cur[name] = cand
+                    cur[f"{name}_ts"] = now_t
+                    continue
+                if cand is None or locked is None or abs(cand - locked) < 1e-6:
+                    continue
+                last_t = float(cur.get(f"{name}_ts", now_t) or now_t)
+                broke = (spot > locked + brk_buf) if side == "call" else (spot < locked - brk_buf)
+                locked_str = _pin_strength(exp, locked, side)
+                cand_str = _pin_strength(exp, cand, side)
+                side_ok = (cand >= spot) if side == "call" else (cand <= spot)
+                dominant = (now_t - last_t) >= 300.0 and side_ok and (locked_str <= 0.0 or cand_str >= 1.35 * locked_str)
+                if broke or dominant:
+                    cur[name] = cand
+                    cur[f"{name}_ts"] = now_t
+
+            locked_flip = cur["gamma_flip"]
+            if locked_flip is None and raw_flip is not None:
+                cur["gamma_flip"] = raw_flip
+                cur["flip_ts"] = now_t
+            elif locked_flip is not None and raw_flip is not None:
+                if abs(raw_flip - locked_flip) >= flip_buf and (now_t - float(cur.get("flip_ts", now_t) or now_t)) >= 300.0:
+                    cur["gamma_flip"] = raw_flip
+                    cur["flip_ts"] = now_t
+
+            return {k: cur[k] for k in ("cw_0dte", "pw_0dte", "cw_14d", "pw_14d", "gamma_flip")}
 
     def sync_from_chain(self, chain) -> None:
         """Bridge a gexlab.models.Chain (from Live map / service.cached_chain) into HybridMarketState."""

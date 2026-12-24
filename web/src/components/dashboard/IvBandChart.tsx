@@ -26,7 +26,7 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
   const [winLabel, setWinLabel] = useState("6h");
   const [ivSourceMode, setIvSourceMode] = useState<"30d" | "0dte" | "manual">("30d");
   const [manualIvPct, setManualIvPct] = useState<string>("18.00");
-  const [anchorMode, setAnchorMode] = useState<"Fechamento D-1" | "Abertura do dia">("Fechamento D-1");
+  const [anchorMode, setAnchorMode] = useState<"Fechamento D-1" | "Abertura do dia">("Abertura do dia");
   const [horizonteMin, setHorizonteMin] = useState<number>(1440);
   const [minutosDia] = useState<number>(1440);
   const [diasUteis] = useState<number>(252);

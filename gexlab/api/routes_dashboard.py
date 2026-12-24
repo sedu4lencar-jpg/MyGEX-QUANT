@@ -252,7 +252,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, band=0.10, grid_points=200)
     if not flips:
         flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, band=0.10, grid_points=200)
-    flip = nearest_gamma_flip(flips, spot)
+    raw_flip = nearest_gamma_flip(flips, spot)
+    ny_day_str = now_utc.astimezone(NY).date().isoformat()
+    locked_lv = st.stabilize_daily_levels(
+        tk,
+        positions,
+        ny_day_str,
+        spot,
+        max(strike_step, 0.25),
+        exp0,
+        exp14,
+        raw_flip,
+    )
+    cw0_native = locked_lv["cw_0dte"]
+    pw0_native = locked_lv["pw_0dte"]
+    cw14_native = locked_lv["cw_14d"]
+    pw14_native = locked_lv["pw_14d"]
+    flip = locked_lv["gamma_flip"]
     mp0 = compute_max_pain(K0, oi0, ic0)
 
     # ATM straddle & IV
@@ -269,10 +285,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     sigma_day_d = max(float(_dp(em_native["sigma_day"])), 0.05)
     straddle_d = float(_dp(em_native["straddle"]))
 
-    cw0_d = _px(exp0.call_wall)
-    pw0_d = _px(exp0.put_wall)
-    cw14_d = _px(exp14.call_wall)
-    pw14_d = _px(exp14.put_wall)
+    cw0_d = _px(cw0_native)
+    pw0_d = _px(pw0_native)
+    cw14_d = _px(cw14_native)
+    pw14_d = _px(pw14_native)
     flip_d = _px(flip)
     mp0_d = _px(mp0)
     gp_d = _px(exp14.g_plus)
@@ -281,14 +297,14 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     # Store SNAPSHOTS always in native tk units, then transform comparison to display_unit
     # Use 0DTE total_net_gex as primary net_gex so KpiRibbon, Comparison, and LiveMap agree 1:1
     native_snap = {
-        "cw_14d": round(exp14.call_wall, 2) if exp14.call_wall is not None else None,
-        "cw_0dte": round(exp0.call_wall, 2) if exp0.call_wall is not None else None,
+        "cw_14d": round(cw14_native, 2) if cw14_native is not None else None,
+        "cw_0dte": round(cw0_native, 2) if cw0_native is not None else None,
         "g_plus": round(exp14.g_plus, 2) if exp14.g_plus is not None else None,
         "gamma_flip": round(flip, 2) if flip is not None else None,
         "max_pain": round(mp0, 2) if mp0 is not None else None,
         "g_minus": round(exp14.g_minus, 2) if exp14.g_minus is not None else None,
-        "pw_0dte": round(exp0.put_wall, 2) if exp0.put_wall is not None else None,
-        "pw_14d": round(exp14.put_wall, 2) if exp14.put_wall is not None else None,
+        "pw_0dte": round(pw0_native, 2) if pw0_native is not None else None,
+        "pw_14d": round(pw14_native, 2) if pw14_native is not None else None,
         "net_gex": round(exp0.total_net_gex, 2),
     }
     SNAPSHOTS.update_live(tk, native_snap)
@@ -870,6 +886,7 @@ class FreezeBody(BaseModel):
 
 @router.post("/api/dashboard/snapshot/freeze")
 def dashboard_freeze(body: FreezeBody):
+    WORKER.state.clear_daily_lock(body.ticker)
     state = _build_dashboard_state(ticker=body.ticker, unit=body.unit)
     lv = state["levels"]
     payload = {

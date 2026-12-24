@@ -123,6 +123,8 @@ class ExposureTable:
     put_wall: float | None
     g_plus: float | None
     g_minus: float | None
+    pin_call_gex: np.ndarray | None = None
+    pin_put_gex: np.ndarray | None = None
 
 
 def compute_exposures(
@@ -256,6 +258,8 @@ def compute_exposures(
         put_wall=put_wall,
         g_plus=g_plus,
         g_minus=g_minus,
+        pin_call_gex=pin_call_gex,
+        pin_put_gex=pin_put_gex,
     )
 
 
