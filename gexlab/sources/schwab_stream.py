@@ -460,12 +460,29 @@ class SchwabStreamWorker:
         self.state.status.error = None
         self.state.status.backoff_s = 0.0
 
-        # Subscribe equities + macro proxies
+        # 1. Subscribe equities + $indices + macro ETF proxies
         eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
         macro_syms = [m["symbol"] for m in self.state.cfg["macro_proxies"].values()]
-        all_eq = list(dict.fromkeys([*eq_syms, *macro_syms]))
+        index_syms = ["$NDX", "$SPX", "$VIX", "$TNX", "$IRX", "QQQ", "SPY", "GLD", "SLV", "IBIT"]
+        all_eq = list(dict.fromkeys([*eq_syms, *macro_syms, *index_syms]))
         streamer.send(streamer.level_one_equities(all_eq, "0,1,2,3,8,43"))
         self.state.status.subscribed_equities = len(all_eq)
+
+        # 2. Subscribe CHART_EQUITY for real-time M1 candles on core ETFs/indices
+        try:
+            streamer.send(streamer.chart_equity(["QQQ", "SPY", "GLD", "SLV", "IBIT"], "0,1,2,3,4,5,6,7"))
+        except Exception:
+            pass
+
+        # 3. Attempt LEVELONE_FUTURES & LEVELONE_FOREX if enabled on the Schwab account
+        try:
+            streamer.send(streamer.level_one_futures(["/NQ", "/ES", "/ZN", "/ZT", "/DX", "/GC", "/SI"], "0,1,2,3,8"))
+        except Exception:
+            pass
+        try:
+            streamer.send(streamer.level_one_forex(["USD/JPY"], "0,1,2,3"))
+        except Exception:
+            pass
 
         last_cold = 0.0
         while not self._stop.is_set():
