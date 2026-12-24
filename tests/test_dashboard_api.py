@@ -12,8 +12,20 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
         assert j["ticker"] == "NDX"
         assert j["unit"] == "NQ"
         assert "kpis" in j and "levels" in j and "zones" in j
+        assert "iv_band" in j
+        assert j["iv_band"]["iv_atm_30d_pct"] > 0
+        assert j["iv_band"]["iv_atm_0dte_pct"] > 0
+        assert len(j["iv_band"]["iv_history"]) >= 10
         assert len(j["breadth"]["sectors"]) == 5
         assert len(j["breadth"]["heatmap"]) == 29
+
+        # QQQ -> MNQ unit conversion keeps call_wall >= put_wall
+        r_mnq = client.get("/api/dashboard/state?ticker=QQQ&unit=MNQ")
+        assert r_mnq.status_code == 200
+        jm = r_mnq.json()
+        assert jm["unit"] == "MNQ"
+        assert jm["kpis"]["spot"] > 10000
+        assert jm["levels"]["cw_0dte"] >= jm["levels"]["pw_0dte"]
 
         # Secondary asset GLD -> XAU
         r_gld = client.get("/api/dashboard/state?ticker=GLD")

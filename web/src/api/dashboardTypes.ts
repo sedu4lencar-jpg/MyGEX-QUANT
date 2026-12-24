@@ -212,6 +212,14 @@ export interface DashboardState {
     low: number;
     close: number;
   }>;
+  iv_band?: {
+    iv_atm_30d_pct: number;
+    iv_atm_0dte_pct: number;
+    iv_source: string;
+    prev_close: number;
+    open: number;
+    iv_history: Array<{ ts: string; iv_30d_pct: number }>;
+  };
   secondary_conversion: {
     asset: string;
     label: string;

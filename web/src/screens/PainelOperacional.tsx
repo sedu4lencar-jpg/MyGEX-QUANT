@@ -15,20 +15,22 @@ import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
 import GexByExpiryMatrix from "../components/dashboard/GexByExpiryMatrix";
 import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
+import IvBandChart from "../components/dashboard/IvBandChart";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v5";
+const LAYOUT_KEY = "gexlab.painel.layout.v6";
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
   { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minH: 4 },
   { i: "risk_sectors", x: 0, y: 5, w: 12, h: 8, minH: 6 },
   { i: "main_chart", x: 0, y: 13, w: 8, h: 13, minH: 9 },
   { i: "heatmap", x: 8, y: 13, w: 4, h: 13, minH: 9 },
-  { i: "folego", x: 0, y: 26, w: 12, h: 6, minH: 4 },
-  { i: "ruler", x: 0, y: 32, w: 4, h: 9, minH: 6 },
-  { i: "day_map", x: 4, y: 32, w: 8, h: 9, minH: 6 },
-  { i: "footer", x: 0, y: 41, w: 12, h: 11, minH: 9 },
+  { i: "iv_band", x: 0, y: 26, w: 12, h: 12, minH: 9 },
+  { i: "folego", x: 0, y: 38, w: 12, h: 6, minH: 4 },
+  { i: "ruler", x: 0, y: 44, w: 4, h: 9, minH: 6 },
+  { i: "day_map", x: 4, y: 44, w: 8, h: 9, minH: 6 },
+  { i: "footer", x: 0, y: 53, w: 12, h: 11, minH: 9 },
 ];
 
 function readLayout(): Layout {
@@ -197,6 +199,15 @@ export default function PainelOperacional({
         );
       case "heatmap":
         return <NasdaqHeatmap state={state} />;
+      case "iv_band":
+        return (
+          <IvBandChart
+            state={state}
+            unit={unit}
+            unitOptions={unitOptions}
+            onSelectUnit={setUnit}
+          />
+        );
       case "folego":
         return <FolegoPanel data={folego} />;
       case "ruler":
@@ -323,6 +334,11 @@ export default function PainelOperacional({
             <div key="heatmap" className="op-panel-wrap">
               {zoomBtn("heatmap")}
               {renderPanelContent("heatmap")}
+            </div>
+
+            <div key="iv_band" className="op-panel-wrap">
+              {zoomBtn("iv_band")}
+              {renderPanelContent("iv_band")}
             </div>
 
             <div key="folego" className="op-panel-wrap">

@@ -519,7 +519,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         sub = [r for r in recs if r.dte == d]
         if sub:
             Kd, Td, sigd, oid, vold, icd = _to_arrays(sub)
-            expd = compute_exposures(spot, Kd, Td, sigd, oid, icd, q=q_yield, volume=vold, alpha_vol=alpha_vol)
+            expd = compute_exposures(spot, Kd, Td, sigd, oid, icd, r=r_rate, q=q_yield, volume=vold, alpha_vol=alpha_vol)
             dte_maps[d] = {round(float(k), 4): float(ng) for k, ng in zip(expd.strikes, expd.net_gex)}
         else:
             dte_maps[d] = {}
@@ -709,7 +709,38 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "flow_of_day": flow_rows,
         },
         "candles_m1": chart_bars,
+        "iv_band": _build_iv_band_payload(tk, iv_atm, prev_close_d, open_d, st, surface_rows),
         "secondary_conversion": secondary_conv,
+    }
+
+
+def _build_iv_band_payload(tk: str, iv_atm_0dte: float, prev_close_d: float, open_d: float, st, surface_rows: list[dict]) -> dict:
+    iv_30 = None
+    iv_src = "0dte_fallback"
+    with st._lock:
+        iv_30 = st.iv_30d.get(tk)
+        iv_hist = list(st.iv_history.get(tk, []))
+    if iv_30 is None and not config.is_demo():
+        iv_30 = WORKER.fetch_30d_iv_atm(tk)
+        with st._lock:
+            iv_hist = list(st.iv_history.get(tk, []))
+    if iv_30 is not None and iv_30 > 0:
+        iv_src = "demo_30d" if config.is_demo() else "schwab_30d_interp"
+    elif surface_rows:
+        # Fallback: longest available expiry IV from the active chain surface
+        iv_30 = float(surface_rows[-1]["iv_atm_pct"]) / 100.0
+        iv_src = "chain_term_fallback"
+    else:
+        iv_30 = iv_atm_0dte
+    if not iv_hist:
+        iv_hist = [{"ts": datetime.now(BRT).strftime("%H:%M"), "iv_30d_pct": round(iv_30 * 100.0, 2)}]
+    return {
+        "iv_atm_30d_pct": round(float(iv_30) * 100.0, 2),
+        "iv_atm_0dte_pct": round(float(iv_atm_0dte) * 100.0, 2),
+        "iv_source": iv_src,
+        "prev_close": prev_close_d,
+        "open": open_d,
+        "iv_history": iv_hist,
     }
 
 

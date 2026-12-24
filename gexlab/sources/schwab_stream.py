@@ -107,6 +107,9 @@ class HybridMarketState:
         self.equities_15m: dict[str, float] = {}
         self.macro_history: dict[str, list[dict]] = {}
         self.candles_m1: dict[str, list[dict]] = {}
+        self.iv_30d: dict[str, float] = {}
+        self.iv_history: dict[str, list[dict]] = {}
+        self._iv_30d_ts: dict[str, float] = {}
         self._etf_macro_anchor: dict[str, tuple[float, float]] = {}
         self._eq_15m_anchor: dict[str, tuple[float, float]] = {}
 
@@ -132,6 +135,18 @@ class HybridMarketState:
             "NDX": (21265.0, 21120.0), "NQ": (21340.0, 21195.0), "SPX": (5992.0, 5948.0),
             "GLD": (245.1, 242.9), "SLV": (28.5, 27.7), "IBIT": (55.4, 53.5),
         })
+        now_demo = datetime.now(timezone.utc)
+        for tk_i, base_iv in (("NDX", 0.180), ("QQQ", 0.180), ("SPX", 0.142), ("SPY", 0.142), ("GLD", 0.165), ("SLV", 0.285), ("IBIT", 0.520)):
+            self.iv_30d[tk_i] = base_iv
+            pts = []
+            for d_ago in range(29, -1, -1):
+                # Smooth realistic term decay matching 30-day trend into live ATM IV
+                v = base_iv * (1.0 + 0.45 * (d_ago / 29.0) * (0.85 + 0.15 * math.sin(d_ago * 0.6)))
+                pts.append({
+                    "ts": (now_demo - timedelta(days=d_ago)).date().isoformat(),
+                    "iv_30d_pct": round(v * 100.0, 2),
+                })
+            self.iv_history[tk_i] = pts
         rng = np.random.default_rng(20261224)
         for sector_tickers in self.cfg["sectors"].values():
             for t in sector_tickers:
@@ -855,6 +870,100 @@ class SchwabStreamWorker:
         except Exception:
             pass
 
+    def fetch_30d_iv_atm(self, ticker: str, force: bool = False) -> float | None:
+        """Compute live 30-day interpolated ATM IV from Schwab 18-45 DTE ATM option quotes."""
+        from gexlab.engine.calendar import ny_today
+        tk = ticker.upper()
+        now_ts = time.time()
+        with self.state._lock:
+            last_ts = self.state._iv_30d_ts.get(tk, 0.0)
+            cached_v = self.state.iv_30d.get(tk)
+        if not force and cached_v is not None and (now_ts - last_ts) < 60.0:
+            return cached_v
+        if config.is_demo() or not schwab.connected():
+            return cached_v
+        try:
+            creds = schwab.load_credentials()
+            if creds is None:
+                return cached_v
+            client = schwab._client(creds)
+            today = ny_today(datetime.now(timezone.utc))
+            d_lo = today + timedelta(days=18)
+            d_hi = today + timedelta(days=45)
+            r = client.option_chains(
+                schwab.market_symbol(tk),
+                contractType="ALL",
+                strikeCount=4,
+                includeUnderlyingQuote=True,
+                fromDate=d_lo.isoformat(),
+                toDate=d_hi.isoformat(),
+            )
+            if r.status_code != 200:
+                return cached_v
+            j = r.json() or {}
+            u = j.get("underlying") or {}
+            spot = float(u.get("last") or j.get("underlyingPrice") or u.get("mark") or 0.0)
+            if spot <= 0:
+                return cached_v
+            by_dte: dict[int, list[float]] = {}
+            for side in ("callExpDateMap", "putExpDateMap"):
+                for exp_key, strikes in (j.get(side) or {}).items():
+                    try:
+                        dte = max(int(str(exp_key).split(":")[1]), 1)
+                    except Exception:
+                        continue
+                    best_k = None
+                    best_iv = None
+                    best_dist = float("inf")
+                    for k_str, rows in strikes.items():
+                        try:
+                            k_val = float(k_str)
+                        except ValueError:
+                            continue
+                        dist = abs(k_val - spot)
+                        if dist < best_dist and rows:
+                            v_raw = rows[0].get("volatility")
+                            if v_raw is not None:
+                                try:
+                                    v_f = float(v_raw)
+                                    if 0.5 <= v_f <= 300.0:
+                                        best_dist = dist
+                                        best_k = k_val
+                                        best_iv = v_f / 100.0
+                                except (TypeError, ValueError):
+                                    pass
+                    if best_k is not None and best_iv is not None:
+                        by_dte.setdefault(dte, []).append(best_iv)
+            term_pts = sorted((d, sum(vs) / len(vs)) for d, vs in by_dte.items() if vs)
+            if not term_pts:
+                return cached_v
+            # Linear total-variance interpolation at T = 30 days
+            below = [pt for pt in term_pts if pt[0] <= 30]
+            above = [pt for pt in term_pts if pt[0] >= 30]
+            if below and above and below[-1][0] != above[0][0]:
+                d1, s1 = below[-1]
+                d2, s2 = above[0]
+                t1, t2, t30 = d1 / 365.0, d2 / 365.0, 30.0 / 365.0
+                var30 = (s1 * s1 * t1) + ((t30 - t1) / (t2 - t1)) * (s2 * s2 * t2 - s1 * s1 * t1)
+                iv30 = math.sqrt(max(var30 / t30, 1e-6))
+            else:
+                nearest = min(term_pts, key=lambda pt: abs(pt[0] - 30))
+                iv30 = nearest[1]
+            with self.state._lock:
+                self.state.iv_30d[tk] = iv30
+                self.state._iv_30d_ts[tk] = now_ts
+                hist = self.state.iv_history.setdefault(tk, [])
+                ts_label = datetime.now(BRT).strftime("%H:%M")
+                if not hist or hist[-1].get("ts") != ts_label:
+                    hist.append({"ts": ts_label, "iv_30d_pct": round(iv30 * 100.0, 2)})
+                else:
+                    hist[-1]["iv_30d_pct"] = round(iv30 * 100.0, 2)
+                if len(hist) > 120:
+                    del hist[0]
+            return iv30
+        except Exception:
+            return cached_v
+
     def _poll_cold_rest(self) -> None:
         """Fetch full option chain via existing schwab.fetch_raw REST helper."""
         from gexlab.engine.calendar import ny_today
@@ -888,6 +997,7 @@ class SchwabStreamWorker:
                 if px > 0:
                     self.state.spots[tk] = px
                     self.state._upsert_m1_tick(tk, px)
+            self.fetch_30d_iv_atm(tk)
             if tk in ("QQQ", "NDX", "SPY", "SPX"):
                 try:
                     service.futures_view("NDX" if tk in ("QQQ", "NDX") else "SPX")
