@@ -225,9 +225,23 @@ export default function PainelOperacional({
     </button>
   );
 
+  const livePriceView =
+    unit === "MNQ" || unit === "NQ" || unit === "MES" || unit === "ES" ? "futures" : "index";
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <LiveMap initialTicker={ticker} onTicker={onTicker ?? (() => {})} />
+      <LiveMap
+        initialTicker={ticker}
+        onTicker={onTicker ?? (() => {})}
+        priceView={livePriceView}
+        onPriceViewChange={(pv) => {
+          if (pv === "futures") {
+            setUnit(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
+          } else {
+            setUnit(ticker);
+          }
+        }}
+      />
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>

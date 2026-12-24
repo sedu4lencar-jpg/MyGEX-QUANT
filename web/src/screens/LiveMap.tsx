@@ -164,7 +164,17 @@ function writeRecent(v: string[]) {
 // Typed futures prices are kept per index (SPY shares SPX's, QQQ NDX's) for this page view only.
 const FUT_INDEX: Record<string, string> = { SPY: "SPX", QQQ: "NDX", SPX: "SPX", NDX: "NDX" };
 
-export default function LiveMap({ initialTicker, onTicker }: { initialTicker: string; onTicker: (t: string) => void }) {
+export default function LiveMap({
+  initialTicker,
+  onTicker,
+  priceView: extPriceView,
+  onPriceViewChange,
+}: {
+  initialTicker: string;
+  onTicker: (t: string) => void;
+  priceView?: PriceView;
+  onPriceViewChange?: (v: PriceView) => void;
+}) {
   const present = usePresent();
   const [ticker, setTicker] = useState(initialTicker);
   const [selected, setSelected] = useState<string[] | null>(null);
@@ -177,7 +187,8 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const [paused, setPaused] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
-  const [priceView, setPriceViewState] = useState<PriceView>(readPriceView);
+  const [localPriceView, setPriceViewState] = useState<PriceView>(readPriceView);
+  const priceView = extPriceView ?? localPriceView;
   const [view, setViewState] = useState<MapView>(readView);
   const [positions, setPositions] = usePositions();
   const setView = (v: MapView) => {
@@ -187,6 +198,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const setPriceView = (v: PriceView) => {
     setPriceViewState(v);
     writePriceView(v);
+    onPriceViewChange?.(v);
   };
   const [overrides, setOverrides] = useState<Record<string, StoredOverride>>({});
 

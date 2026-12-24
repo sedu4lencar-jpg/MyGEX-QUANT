@@ -290,7 +290,7 @@ export default function GexProfile({ map, levels, rangePct, showCurve, frozen, h
 
           {/* axis captions */}
           <text x={L - 12} y={T - 16} textAnchor="end" fill={C.muted2} fontSize={F.top} fontFamily="JetBrains Mono" letterSpacing="0.1em">
-            STRIKE
+            {fut ? fut.root : "STRIKE"}
           </text>
           <text x={L} y={T - 16} fill={C.muted} fontSize={F.top} fontFamily="JetBrains Mono" letterSpacing="0.1em">
             {map.signed ? "PUTS -" : `PUTS${sideNote}`}
@@ -299,25 +299,52 @@ export default function GexProfile({ map, levels, rangePct, showCurve, frozen, h
             {map.signed ? "+ CALLS" : `CALLS${sideNote}`}
           </text>
 
-          {/* strike grid + labels */}
-          {rows
-            .filter((r) => isMultiple(r.strike, labelStep))
-            .map((r) => (
-              <g key={`g${r.strike}`}>
-                <line x1={L} x2={R} y1={y(r.strike)} y2={y(r.strike)} stroke={C.grid} />
-                <text
-                  x={L - 12}
-                  y={y(r.strike) + F.strike * 0.36}
-                  textAnchor="end"
-                  fill={present ? "#B9BCC4" : C.muted}
-                  fontSize={F.strike}
-                  fontFamily="JetBrains Mono"
-                  style={{ fontVariantNumeric: "tabular-nums" }}
-                >
-                  {fmtStrike(r.strike)}
-                </text>
-              </g>
-            ))}
+          {/* strike / futures price grid + labels */}
+          {(() => {
+            if (!fut) {
+              return rows
+                .filter((r) => isMultiple(r.strike, labelStep))
+                .map((r) => (
+                  <g key={`g${r.strike}`}>
+                    <line x1={L} x2={R} y1={y(r.strike)} y2={y(r.strike)} stroke={C.grid} />
+                    <text
+                      x={L - 12}
+                      y={y(r.strike) + F.strike * 0.36}
+                      textAnchor="end"
+                      fill={present ? "#B9BCC4" : C.muted}
+                      fontSize={F.strike}
+                      fontFamily="JetBrains Mono"
+                      style={{ fontVariantNumeric: "tabular-nums" }}
+                    >
+                      {fmtStrike(r.strike)}
+                    </text>
+                  </g>
+                ));
+            }
+            let lastY = -Infinity;
+            return rows.map((r) => {
+              const ry = y(r.strike);
+              if (ry - lastY < F.minLabelPx) return null;
+              lastY = ry;
+              const fVal = Math.round(toFut(r.strike, fut) ?? r.strike);
+              return (
+                <g key={`g${r.strike}`}>
+                  <line x1={L} x2={R} y1={ry} y2={ry} stroke={C.grid} />
+                  <text
+                    x={L - 12}
+                    y={ry + F.strike * 0.36}
+                    textAnchor="end"
+                    fill={present ? "#B9BCC4" : C.muted}
+                    fontSize={F.strike}
+                    fontFamily="JetBrains Mono"
+                    style={{ fontVariantNumeric: "tabular-nums" }}
+                  >
+                    {fVal.toLocaleString("en-US")}
+                  </text>
+                </g>
+              );
+            });
+          })()}
 
           {/* hover band */}
           {hv && <rect x={L} y={y(hv.strike) - Math.max(rowPx, 8) / 2} width={R - L} height={Math.max(rowPx, 8)} fill="#ffffff" opacity={0.045} />}
@@ -472,8 +499,14 @@ export default function GexProfile({ map, levels, rangePct, showCurve, frozen, h
           }}
         >
           <div className="t">
-            Strike {fmtStrike(hv.strike)}
-            <span>{distText(hv.strike, spot, map.ticker, spotRef(map.spot.basis))}</span>
+            {fut
+              ? `${fut.root} ${futPx(toFut(hv.strike, fut))} (${fmtStrike(hv.strike)})`
+              : `Strike ${fmtStrike(hv.strike)}`}
+            <span>
+              {fut
+                ? distText(toFut(hv.strike, fut) ?? hv.strike, toFut(spot, fut) ?? spot, fut.root, spotRef(map.spot.basis))
+                : distText(hv.strike, spot, map.ticker, spotRef(map.spot.basis))}
+            </span>
           </div>
           <div className="row">
             <span>Call GEX</span>

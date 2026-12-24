@@ -85,10 +85,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             service.cached_chain(tk)
         except Exception:
             pass
+    u_req = (unit or tk).strip().upper()
+    if not config.is_demo() and u_req in ("MNQ", "NQ", "MES", "ES"):
+        fut_idx = "NDX" if u_req in ("MNQ", "NQ") else "SPX"
+        fut_key = "NQ" if fut_idx == "NDX" else "ES"
+        if not st.spots.get(fut_key):
+            try:
+                service.futures_view(fut_idx)
+            except Exception:
+                pass
 
     with st._lock:
         recs = list((st.chains.get(tk) or {}).values())
         spot = float(st.spots.get(tk, 21240.0 if tk == "NDX" else (5980.0 if tk == "SPX" else 518.0)))
+        if spot > 0 and st.candles_m1.get(tk):
+            last_bar = st.candles_m1[tk][-1]
+            if abs(float(last_bar.get("c", 0.0)) - spot) > 0.01:
+                st._upsert_m1_tick(tk, spot)
         qqq_spot = float(st.spots.get("QQQ", 518.0))
         ndx_spot = float(st.spots.get("NDX", qqq_spot * 41.0))
         spy_spot = float(st.spots.get("SPY", 598.0))
@@ -125,15 +138,19 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     open_px = float(open_px_raw) if open_px_raw else (sess_bars[0]["o"] if sess_bars else spot)
 
-    # Display unit transform (QQQ<->MNQ/NDX, NDX<->NQ/MNQ/QQQ, SPY<->MES/SPX, SPX<->ES/MES/SPY, GLD<->XAU, SLV<->XAG, IBIT<->BTC)
+    # Display unit transform matching LiveMap's futures transform:
+    # futures = level * (index / etf) + (futures_spot - index), rounded to 0.25 tick
     u = (unit or tk).strip().upper()
     scale = 1.0
     offset = 0.0
     display_unit = tk
+    is_fut_unit = False
     if tk == "QQQ":
         if u in ("MNQ", "NQ"):
-            scale = nq_spot / max(spot, 1e-6)
+            scale = ndx_spot / max(spot, 1e-6)
+            offset = nq_spot - ndx_spot
             display_unit = u
+            is_fut_unit = True
         elif u == "NDX":
             scale = ndx_spot / max(spot, 1e-6)
             display_unit = "NDX"
@@ -141,13 +158,16 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         if u in ("MNQ", "NQ"):
             offset = nq_spot - spot
             display_unit = u
+            is_fut_unit = True
         elif u == "QQQ":
             scale = qqq_spot / max(spot, 1e-6)
             display_unit = "QQQ"
     elif tk == "SPY":
         if u in ("MES", "ES"):
-            scale = es_spot / max(spot, 1e-6)
+            scale = spx_spot / max(spot, 1e-6)
+            offset = es_spot - spx_spot
             display_unit = u
+            is_fut_unit = True
         elif u == "SPX":
             scale = spx_spot / max(spot, 1e-6)
             display_unit = "SPX"
@@ -155,6 +175,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         if u in ("MES", "ES"):
             offset = es_spot - spot
             display_unit = u
+            is_fut_unit = True
         elif u == "SPY":
             scale = spy_spot / max(spot, 1e-6)
             display_unit = "SPY"
@@ -166,30 +187,46 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
                 break
 
     def _px(v: float | None) -> float | None:
-        return round(v * scale + offset, 2) if v is not None else None
+        if v is None:
+            return None
+        val = v * scale + offset
+        if is_fut_unit:
+            return round(round(val * 4.0) / 4.0, 2)
+        return round(val, 2)
 
     def _dp(v: float | None) -> float | None:
-        return round(v * scale, 2) if v is not None else None
+        if v is None:
+            return None
+        return round(v * scale, 2)
 
     display_spot = float(_px(spot))
     basis = round(display_spot - spot, 2)
     alpha_vol = 0.5 if positions == "oi_vol" else 0.0
 
-    # Partition 0DTE vs <= 14DTE
-    recs_0 = [r for r in recs if r.dte == 0]
+    # Keep only valid option contracts (matches LiveMap gex.finalize validity)
+    valid_recs = [r for r in recs if getattr(r, "valid", True) and r.iv > 0]
+    recs = valid_recs
+
+    # Partition 0DTE (or nearest expiry) vs <= 14DTE
     recs_14 = [r for r in recs if r.dte <= 14]
-    if not recs_0:
-        recs_0 = recs_14
+    if not recs_14:
+        recs_14 = recs
+    recs_0 = [r for r in recs_14 if r.dte == 0]
+    if not recs_0 and recs_14:
+        min_dte = min(r.dte for r in recs_14)
+        recs_0 = [r for r in recs_14 if r.dte == min_dte]
 
     now_utc = datetime.now(timezone.utc)
     cal = service.get_calendar(now_utc)
-    q_yield = 0.008 if tk in ("NDX", "QQQ") else (0.013 if tk in ("SPX", "SPY") else 0.0)
+    # Use r = 0, q = 0 matching LiveMap (gexlab/engine/gex.py Model v1.1) so walls, flip & GEX agree 1:1
+    r_rate = 0.0
+    q_yield = 0.0
 
     def _to_arrays(subset):
         K = np.array([r.strike for r in subset], dtype=float)
         ts = []
         for r in subset:
-            t_yr = time_to_expiry(now_utc, r.expiry, "PM", cal)
+            t_yr = time_to_expiry(now_utc, r.expiry, getattr(r, "settlement", "PM") or "PM", cal)
             if t_yr <= 0:
                 t_yr = max(r.dte / 365.0, 0.25 / 365.0)
             ts.append(t_yr)
@@ -203,12 +240,12 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     K0, T0, sig0, oi0, vol0, ic0 = _to_arrays(recs_0)
     K14, T14, sig14, oi14, vol14, ic14 = _to_arrays(recs_14)
 
-    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, q=q_yield, volume=vol0, alpha_vol=alpha_vol)
-    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, q=q_yield, volume=vol14, alpha_vol=alpha_vol)
+    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol)
+    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol)
 
-    flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, q=q_yield, band=0.10, grid_points=200)
+    flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, band=0.10, grid_points=200)
     if not flips:
-        flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, q=q_yield, band=0.10, grid_points=200)
+        flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, band=0.10, grid_points=200)
     flip = nearest_gamma_flip(flips, spot)
     mp0 = compute_max_pain(K0, oi0, ic0)
 
@@ -236,6 +273,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     gm_d = _px(exp14.g_minus)
 
     # Store SNAPSHOTS always in native tk units, then transform comparison to display_unit
+    # Use 0DTE total_net_gex as primary net_gex so KpiRibbon, Comparison, and LiveMap agree 1:1
     native_snap = {
         "cw_14d": round(exp14.call_wall, 2) if exp14.call_wall is not None else None,
         "cw_0dte": round(exp0.call_wall, 2) if exp0.call_wall is not None else None,
@@ -245,7 +283,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "g_minus": round(exp14.g_minus, 2) if exp14.g_minus is not None else None,
         "pw_0dte": round(exp0.put_wall, 2) if exp0.put_wall is not None else None,
         "pw_14d": round(exp14.put_wall, 2) if exp14.put_wall is not None else None,
-        "net_gex": round(exp14.total_net_gex, 2),
+        "net_gex": round(exp0.total_net_gex, 2),
     }
     SNAPSHOTS.update_live(tk, native_snap)
     pub_snap = SNAPSHOTS.get_published(tk) or native_snap
@@ -392,7 +430,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
                 "equiv_price": round(spot * sec_cfg["ratio"], 2),
             }
 
-    regime_label = "+GAMMA" if exp14.total_net_gex >= 0 else "-GAMMA"
+    regime_label = "+GAMMA" if exp0.total_net_gex >= 0 else "-GAMMA"
     flip_dist_live = round(display_spot - flip_d, 2) if flip_d is not None else None
     flip_pub = _px(pub_snap.get("gamma_flip"))
     flip_dist_pub = round(display_spot - flip_pub, 2) if flip_pub is not None else None
@@ -594,7 +632,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "spot": display_spot,
             "vwap": vwap,
             "regime": regime_label,
-            "net_gex": round(exp14.total_net_gex, 2),
+            "net_gex": round(exp0.total_net_gex, 2),
             "net_vex": round(exp14.total_net_vex, 2),
             "net_cex": round(exp14.total_net_cex, 2),
             "flip_live": flip_d,

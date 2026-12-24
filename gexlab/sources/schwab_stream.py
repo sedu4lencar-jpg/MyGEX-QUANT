@@ -79,6 +79,8 @@ class OptionRecord:
     bid: float
     ask: float
     last: float
+    settlement: str = "PM"
+    valid: bool = True
     delta_volume: float = 0.0
     prev_volume: float = 0.0
     prev_price: float | None = None
@@ -202,8 +204,9 @@ class HybridMarketState:
             self.chains[tk] = self._build_synthetic_chain(tk)
 
     def _build_synthetic_chain(self, ticker: str) -> dict[str, OptionRecord]:
+        from gexlab.engine.calendar import ny_today
         spot = self.spots.get(ticker, 21200.0)
-        today = datetime.now(timezone.utc).date()
+        today = ny_today(datetime.now(timezone.utc))
         expiries = [today, today + timedelta(days=1), today + timedelta(days=7), today + timedelta(days=14)]
         step = 50.0 if ticker == "NDX" else (25.0 if ticker == "SPX" else (2.0 if ticker == "GLD" else 0.5))
         center = round(spot / step) * step
@@ -269,8 +272,9 @@ class HybridMarketState:
 
     def sync_from_chain(self, chain) -> None:
         """Bridge a gexlab.models.Chain (from Live map / service.cached_chain) into HybridMarketState."""
+        from gexlab.engine.calendar import ny_today
         tk = chain.ticker.upper()
-        today = datetime.now(timezone.utc).date()
+        today = ny_today(datetime.now(timezone.utc))
         recs = [
             OptionRecord(
                 symbol=c.symbol,
@@ -280,27 +284,37 @@ class HybridMarketState:
                 is_call=(c.type == "call"),
                 oi=float(c.oi or 0.0),
                 volume=float(c.volume or 0.0),
-                iv=float(c.iv or 0.20),
+                iv=float(c.iv or 0.0),
                 bid=float(c.bid or 0.0),
                 ask=float(c.ask or 0.0),
                 last=float(c.bid or 0.0),
+                settlement=c.settlement or "PM",
+                valid=bool(c.valid and c.iv is not None and c.iv > 0),
             )
             for c in chain.contracts
         ]
         self.merge_rest_chain(tk, recs)
         with self._lock:
-            self.spots[tk] = float(chain.spot.price)
+            px = float(chain.spot.price)
+            if px > 0:
+                self.spots[tk] = px
+                self._upsert_m1_tick(tk, px)
 
     def merge_rest_chain(self, ticker: str, records: list[OptionRecord]) -> None:
         """Cold-layer REST merge without wiping out fresher WS quote fields."""
         tk = ticker.upper()
         with self._lock:
             existing = self.chains.setdefault(tk, {})
+            fresh_syms = {rec.symbol for rec in records}
+            for sym in list(existing.keys()):
+                if sym not in fresh_syms:
+                    existing.pop(sym, None)
             for rec in records:
                 prev = existing.get(rec.symbol)
                 if prev is not None and self.status.ws_connected and rec.symbol in self.subscribed_symbols:
-                    # Keep hot WS bid/ask/last/iv/volume, refresh OI from REST
+                    # Keep hot WS bid/ask/last/iv/volume, refresh OI & validity from REST
                     prev.oi = rec.oi
+                    prev.settlement = rec.settlement
                 else:
                     existing[rec.symbol] = rec
             self.status.last_rest_poll_ts = datetime.now(timezone.utc).isoformat()
@@ -457,7 +471,8 @@ class SchwabStreamWorker:
                         ph_map[act] = act
                     for tk_key, ssym in ph_map.items():
                         try:
-                            ph = client.price_history(ssym, periodType="day", period=5, frequencyType="minute", frequency=1, needExtendedHoursData=False)
+                            ext = ssym not in ("$NDX", "$SPX")
+                            ph = client.price_history(ssym, periodType="day", period=5, frequencyType="minute", frequency=1, needExtendedHoursData=ext)
                             if ph.ok:
                                 candles = ph.json().get("candles") or []
                                 if candles:
@@ -474,7 +489,10 @@ class SchwabStreamWorker:
                                     ]
                                     with self.state._lock:
                                         self.state.candles_m1[tk_key] = bars
-                                        self.state.spots.setdefault(tk_key, bars[-1]["c"])
+                                        if tk_key in self.state.spots and self.state.spots[tk_key] > 0:
+                                            self.state._upsert_m1_tick(tk_key, float(self.state.spots[tk_key]))
+                                        else:
+                                            self.state.spots[tk_key] = bars[-1]["c"]
                                         hi = max(b["h"] for b in bars[-390:])
                                         lo = min(b["l"] for b in bars[-390:])
                                         self.state.overnight_hi_lo[tk_key] = (hi, lo)
@@ -589,9 +607,10 @@ class SchwabStreamWorker:
                 creds = schwab.load_credentials()
                 if creds is not None:
                     client = schwab._client(creds)
+                    ext = ssym not in ("$NDX", "$SPX")
                     ph = client.price_history(
                         ssym, periodType="day", period=5, frequencyType="minute",
-                        frequency=1, needExtendedHoursData=False,
+                        frequency=1, needExtendedHoursData=ext,
                     )
                     if ph.ok:
                         candles = ph.json().get("candles") or []
@@ -609,7 +628,10 @@ class SchwabStreamWorker:
                             ]
                             with self.state._lock:
                                 self.state.candles_m1[tk] = bars
-                                self.state.spots.setdefault(tk, bars[-1]["c"])
+                                if tk in self.state.spots and self.state.spots[tk] > 0:
+                                    self.state._upsert_m1_tick(tk, float(self.state.spots[tk]))
+                                else:
+                                    self.state.spots[tk] = bars[-1]["c"]
                                 self.state.overnight_hi_lo[tk] = (
                                     max(b["h"] for b in bars[-390:]),
                                     min(b["l"] for b in bars[-390:]),
@@ -835,12 +857,13 @@ class SchwabStreamWorker:
 
     def _poll_cold_rest(self) -> None:
         """Fetch full option chain via existing schwab.fetch_raw REST helper."""
+        from gexlab.engine.calendar import ny_today
         tk = self.state.active_ticker
         try:
             as_of = datetime.now(timezone.utc)
             cal = service.get_calendar(as_of)
             ch = schwab.fetch_chain(tk, as_of, cal)
-            today = as_of.date()
+            today = ny_today(as_of)
             recs = [
                 OptionRecord(
                     symbol=c.symbol,
@@ -850,15 +873,26 @@ class SchwabStreamWorker:
                     is_call=(c.type == "call"),
                     oi=float(c.oi or 0.0),
                     volume=float(c.volume or 0.0),
-                    iv=float(c.iv or 0.20),
+                    iv=float(c.iv or 0.0),
                     bid=float(c.bid or 0.0),
                     ask=float(c.ask or 0.0),
                     last=float(c.bid or 0.0),
+                    settlement=c.settlement or "PM",
+                    valid=bool(c.valid and c.iv is not None and c.iv > 0),
                 )
                 for c in ch.contracts
             ]
             self.state.merge_rest_chain(tk, recs)
-            self.state.spots[tk] = ch.spot.price
+            with self.state._lock:
+                px = float(ch.spot.price)
+                if px > 0:
+                    self.state.spots[tk] = px
+                    self.state._upsert_m1_tick(tk, px)
+            if tk in ("QQQ", "NDX", "SPY", "SPX"):
+                try:
+                    service.futures_view("NDX" if tk in ("QQQ", "NDX") else "SPX")
+                except Exception:
+                    pass
         except Exception as exc:  # noqa: BLE001
             self.state.status.error = f"REST poll error: {exc}"
 
@@ -980,10 +1014,18 @@ class SchwabStreamWorker:
             pass
 
         last_cold = 0.0
+        last_quotes = 0.0
+        last_hist = time.time()
         while not self._stop.is_set():
             now_ts = time.time()
             if not getattr(streamer, "active", False) and (now_ts - ws_started) > 8.0:
                 raise RuntimeError("Schwab WebSocket stream disconnected")
+            if now_ts - last_quotes >= 10.0:
+                self._poll_live_quotes()
+                last_quotes = now_ts
+            if now_ts - last_hist >= 90.0:
+                self._hydrate_real_data()
+                last_hist = now_ts
             if now_ts - last_cold >= COLD_POLL_INTERVAL_S:
                 self._poll_cold_rest()
                 last_cold = now_ts

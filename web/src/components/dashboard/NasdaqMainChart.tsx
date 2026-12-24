@@ -218,7 +218,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
       series.setMarkers([]);
     }
 
-    const gexAtStrike = (px: number | null) => {
+    const gexAtStrike = (px: number | null, side: "call" | "put" | "net" = "net") => {
       if (px == null) return "";
       const maxTol = Math.max(0.6, state.kpis.spot * 0.0025);
       let bestDiff = maxTol;
@@ -230,7 +230,9 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           row = g;
         }
       }
-      return row ? ` ${fmtGexShort(row.net_gex)}` : "";
+      if (!row) return "";
+      const val = side === "call" ? row.call_gex : side === "put" ? row.put_gex : row.net_gex;
+      return ` ${fmtGexShort(val)}`;
     };
 
     const lines: Array<ReturnType<typeof series.createPriceLine>> = [];
@@ -247,18 +249,36 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           lineWidth: 1,
           lineStyle: dashed ? 2 : 0,
           axisLabelVisible: true,
-          title: `${title} ${z}σ`,
+          title: `${title} ${Number(z) >= 0 ? `+${z}` : z}σ`,
         })
       );
     };
 
     if (activePills.GEX) {
-      addLine(state.levels.cw_14d, `Call wall +14d${gexAtStrike(state.levels.cw_14d)}`, "#16a34a", true);
-      addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte)}`, "#22c55e", false);
+      const sameCw =
+        state.levels.cw_0dte != null &&
+        state.levels.cw_14d != null &&
+        Math.abs(state.levels.cw_0dte - state.levels.cw_14d) < 1e-4;
+      if (sameCw) {
+        addLine(state.levels.cw_0dte, `Call wall 0DTE/14d${gexAtStrike(state.levels.cw_0dte, "call")}`, "#22c55e", false);
+      } else {
+        addLine(state.levels.cw_14d, `Call wall +14d${gexAtStrike(state.levels.cw_14d, "call")}`, "#16a34a", true);
+        addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte, "call")}`, "#22c55e", false);
+      }
+
       addLine(state.levels.gamma_flip, "Flip pub.", "#f59e0b", false);
       addLine(state.levels.max_pain, "Max pain 0DTE", "#a855f7", true);
-      addLine(state.levels.pw_0dte, `Put wall 0DTE${gexAtStrike(state.levels.pw_0dte)}`, "#ef4444", false);
-      addLine(state.levels.pw_14d, `Put wall 14d${gexAtStrike(state.levels.pw_14d)}`, "#dc2626", true);
+
+      const samePw =
+        state.levels.pw_0dte != null &&
+        state.levels.pw_14d != null &&
+        Math.abs(state.levels.pw_0dte - state.levels.pw_14d) < 1e-4;
+      if (samePw) {
+        addLine(state.levels.pw_0dte, `Put wall 0DTE/14d${gexAtStrike(state.levels.pw_0dte, "put")}`, "#ef4444", false);
+      } else {
+        addLine(state.levels.pw_0dte, `Put wall 0DTE${gexAtStrike(state.levels.pw_0dte, "put")}`, "#ef4444", false);
+        addLine(state.levels.pw_14d, `Put wall 14d${gexAtStrike(state.levels.pw_14d, "put")}`, "#dc2626", true);
+      }
     }
     if (activePills["Ao vivo"]) {
       addLine(state.kpis.vwap, "VWAP", "#60a5fa", true);
