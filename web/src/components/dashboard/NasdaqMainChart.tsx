@@ -4,6 +4,9 @@ import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
+  unit?: string;
+  unitOptions?: string[];
+  onSelectUnit?: (u: string) => void;
 }
 
 const WINDOWS: Array<{ label: string; bars: number }> = [
@@ -23,7 +26,7 @@ function fmtGexShort(v: number): string {
   return `${s}${a.toFixed(0)}`;
 }
 
-export default function NasdaqMainChart({ state }: Props) {
+export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -217,13 +220,22 @@ export default function NasdaqMainChart({ state }: Props) {
 
     const gexAtStrike = (px: number | null) => {
       if (px == null) return "";
-      const row = state.gex_by_strike.find((g) => Math.abs(g.strike - px) < 0.6);
+      const maxTol = Math.max(0.6, state.kpis.spot * 0.0025);
+      let bestDiff = maxTol;
+      let row: (typeof state.gex_by_strike)[number] | undefined;
+      for (const g of state.gex_by_strike) {
+        const diff = Math.abs(g.strike - px);
+        if (diff <= bestDiff) {
+          bestDiff = diff;
+          row = g;
+        }
+      }
       return row ? ` ${fmtGexShort(row.net_gex)}` : "";
     };
 
     const lines: Array<ReturnType<typeof series.createPriceLine>> = [];
     const spot = state.kpis.spot;
-    const sigDay = Math.max(state.day_map.sigma_day, 1);
+    const sigDay = Math.max(state.day_map.sigma_day, 0.05);
 
     const addLine = (price: number | null, title: string, color: string, dashed = false) => {
       if (price == null) return;
@@ -286,12 +298,28 @@ export default function NasdaqMainChart({ state }: Props) {
 
   const maxAbsGex = Math.max(...overlayBars.map((g) => Math.abs(g.net_gex)), 1);
   const gexVisible = showGexProfile && activePills.GEX;
+  const activeUnit = unit ?? state.unit ?? state.ticker;
 
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> {state.ticker} · M1
+        <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span className="op-drag-dots">⋮⋮</span> {activeUnit} · M1
+          {unitOptions && unitOptions.length > 1 && onSelectUnit && (
+            <span style={{ display: "inline-flex", gap: 3, marginLeft: 4 }}>
+              {unitOptions.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  className={`op-pill ${activeUnit === u ? "active" : ""}`}
+                  style={{ padding: "1px 6px", fontSize: 10 }}
+                  onClick={() => onSelectUnit(u)}
+                >
+                  {u}
+                </button>
+              ))}
+            </span>
+          )}
         </span>
         <div className="op-toolbar-group">
           {WINDOWS.map((w) => (

@@ -30,10 +30,11 @@ export default function DashboardFooter({ state }: Props) {
     const band = spot * (rangePct / 100);
     const filtered = all.filter((b) => Math.abs(b.strike - spot) <= band);
     const src = filtered.length >= 4 ? filtered : all;
-    if (rangePct === 5 && panShift === 0) return src;
+    if (panShift === 0) return src;
     const win = Math.max(8, src.length);
-    const start = Math.max(0, Math.min(all.length - win, Math.floor((all.length - win) / 2) + panShift));
-    return rangePct === 2 ? src : all.slice(start, start + win);
+    const centerIdx = all.reduce((best, b, i) => (Math.abs(b.strike - spot) < Math.abs(all[best].strike - spot) ? i : best), 0);
+    const start = Math.max(0, Math.min(all.length - win, centerIdx - Math.floor(win / 2) + panShift));
+    return all.slice(start, start + win);
   }, [state.gex_by_strike, spot, rangePct, panShift]);
 
   const maxAbs = Math.max(...bars.map((b) => Math.abs(b.net_gex)), 1);
@@ -233,7 +234,7 @@ export default function DashboardFooter({ state }: Props) {
                 {state.macro_direction.map((m) => (
                   <tr key={m.asset}>
                     <td>{m.asset}</td>
-                    <td>{m.last.toFixed(2)}</td>
+                    <td>{m.last.toFixed(m.asset === "DXY" || m.asset === "USDJPY" ? 3 : 2)}</td>
                     <td className={m.m1_pct >= 0 ? "op-pos" : "op-neg"}>{m.m1_pct.toFixed(2)}%</td>
                     <td className={m.m5_pct >= 0 ? "op-pos" : "op-neg"}>{m.m5_pct.toFixed(2)}%</td>
                     <td className={m.m15_pct >= 0 ? "op-pos" : "op-neg"}>{m.m15_pct.toFixed(2)}%</td>

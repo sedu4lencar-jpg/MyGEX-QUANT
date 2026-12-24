@@ -41,6 +41,21 @@ function readLayout(): Layout {
   return DEFAULT_LAYOUT;
 }
 
+function unitOptionsFor(t: string): string[] {
+  const u = t.toUpperCase();
+  if (u === "QQQ" || u === "NDX") return ["QQQ", "MNQ", "NDX"];
+  if (u === "SPY" || u === "SPX") return ["SPY", "MES", "SPX"];
+  if (u === "GLD" || u === "XAU") return ["GLD", "XAU"];
+  if (u === "SLV" || u === "XAG") return ["SLV", "XAG"];
+  if (u === "IBIT" || u === "BTC") return ["IBIT", "BTC"];
+  return [u];
+}
+
+function defaultUnitFor(t: string): string {
+  const u = t.toUpperCase();
+  return u;
+}
+
 export default function PainelOperacional({
   initialTicker = "QQQ",
   onTicker,
@@ -48,10 +63,14 @@ export default function PainelOperacional({
   initialTicker?: string;
   onTicker?: (t: string) => void;
 }) {
-  const ticker = ["NDX", "SPX", "QQQ", "SPY", "GLD", "SLV", "IBIT"].includes(initialTicker.toUpperCase())
-    ? initialTicker.toUpperCase()
-    : "QQQ";
-  const [unit, setUnit] = useState<"NDX" | "NQ">(ticker === "NDX" ? "NDX" : "NQ");
+  const ticker = (initialTicker || "QQQ").trim().toUpperCase() || "QQQ";
+  const unitOptions = unitOptionsFor(ticker);
+  const [unit, setUnit] = useState<string>(() => defaultUnitFor(ticker));
+
+  useEffect(() => {
+    setUnit((prev) => (unitOptionsFor(ticker).includes(prev) ? prev : defaultUnitFor(ticker)));
+  }, [ticker]);
+
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
   const [customizing, setCustomizing] = useState(false);
@@ -168,7 +187,14 @@ export default function PainelOperacional({
       case "risk_sectors":
         return <RiskSectorsMegacaps state={state} />;
       case "main_chart":
-        return <NasdaqMainChart state={state} />;
+        return (
+          <NasdaqMainChart
+            state={state}
+            unit={unit}
+            unitOptions={unitOptions}
+            onSelectUnit={setUnit}
+          />
+        );
       case "heatmap":
         return <NasdaqHeatmap state={state} />;
       case "folego":
@@ -203,23 +229,42 @@ export default function PainelOperacional({
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <LiveMap initialTicker={ticker} onTicker={onTicker ?? (() => {})} />
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 }}>
-          <button
-            type="button"
-            className={`op-btn ${customizing ? "active" : ""}`}
-            onClick={() => setCustomizing((c) => !c)}
-          >
-            {customizing ? "Salvar layout" : "Personalizar layout"}
-          </button>
-          {customizing && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {unitOptions.length > 1 && (
+              <>
+                <span className="op-muted" style={{ fontSize: 11 }}>Unidade / Contrato:</span>
+                {unitOptions.map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    className={`op-pill ${unit === u ? "active" : ""}`}
+                    onClick={() => setUnit(u)}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
             <button
               type="button"
-              className="op-btn"
-              onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
+              className={`op-btn ${customizing ? "active" : ""}`}
+              onClick={() => setCustomizing((c) => !c)}
             >
-              Resetar
+              {customizing ? "Salvar layout" : "Personalizar layout"}
             </button>
-          )}
+            {customizing && (
+              <button
+                type="button"
+                className="op-btn"
+                onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
+              >
+                Resetar
+              </button>
+            )}
+          </div>
         </div>
 
         {!state ? (
@@ -231,7 +276,8 @@ export default function PainelOperacional({
             <KpiRibbon
               state={state}
               unit={unit}
-              onToggleUnit={() => setUnit((u) => (u === "NDX" ? "NQ" : "NDX"))}
+              unitOptions={unitOptions}
+              onSelectUnit={setUnit}
             />
 
           <ResponsiveGridLayout

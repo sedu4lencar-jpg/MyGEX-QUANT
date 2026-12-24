@@ -65,15 +65,35 @@ export default function GexByExpiryMatrix({ state }: Props) {
     maxStrikeByDte[d] = bestK;
   }
 
+  const maxTol = Math.max(0.6, state.kpis.spot * 0.0025);
+  const nearestStrikeFor = (v: number | null): number | null => {
+    if (v == null || !displayRows.length) return null;
+    let bestK: number | null = null;
+    let bestDiff = maxTol;
+    for (const r of displayRows) {
+      const diff = Math.abs(r.strike - v);
+      if (diff <= bestDiff) {
+        bestDiff = diff;
+        bestK = r.strike;
+      }
+    }
+    return bestK;
+  };
+  const spotStrike = nearestStrikeFor(state.kpis.spot);
+  const cw0Strike = nearestStrikeFor(state.levels.cw_0dte);
+  const cw14Strike = nearestStrikeFor(state.levels.cw_14d);
+  const flipStrike = nearestStrikeFor(state.levels.gamma_flip);
+  const mpStrike = nearestStrikeFor(state.levels.max_pain);
+  const pw0Strike = nearestStrikeFor(state.levels.pw_0dte);
+  const pw14Strike = nearestStrikeFor(state.levels.pw_14d);
+
   const badgeFor = (strike: number): { label: string; color: string } | null => {
-    const lv = state.levels;
-    const eq = (v: number | null) => v != null && Math.abs(v - strike) < 0.6;
-    if (eq(lv.cw_0dte)) return { label: "CW-0", color: "#22c55e" };
-    if (eq(lv.cw_14d)) return { label: "CW-14", color: "#16a34a" };
-    if (eq(lv.gamma_flip)) return { label: "FLIP", color: "#f59e0b" };
-    if (eq(lv.max_pain)) return { label: "MP", color: "#a855f7" };
-    if (eq(lv.pw_0dte)) return { label: "PW-0", color: "#ef4444" };
-    if (eq(lv.pw_14d)) return { label: "PW-14", color: "#dc2626" };
+    if (strike === cw0Strike) return { label: "CW-0", color: "#22c55e" };
+    if (strike === cw14Strike) return { label: "CW-14", color: "#16a34a" };
+    if (strike === flipStrike) return { label: "FLIP", color: "#f59e0b" };
+    if (strike === mpStrike) return { label: "MP", color: "#a855f7" };
+    if (strike === pw0Strike) return { label: "PW-0", color: "#ef4444" };
+    if (strike === pw14Strike) return { label: "PW-14", color: "#dc2626" };
     return null;
   };
 
@@ -107,7 +127,7 @@ export default function GexByExpiryMatrix({ state }: Props) {
           <tbody>
             {displayRows.map((r) => {
               const badge = badgeFor(r.strike);
-              const isSpot = Math.abs(r.strike - state.kpis.spot) < 0.6;
+              const isSpot = r.strike === spotStrike;
               return (
                 <tr key={r.strike} style={isSpot ? { outline: "1px solid #38bdf8" } : undefined}>
                   <td style={{ width: 52 }}>

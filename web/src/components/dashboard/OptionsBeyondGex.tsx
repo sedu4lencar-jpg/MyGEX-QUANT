@@ -119,19 +119,30 @@ export default function OptionsBeyondGex({ state }: Props) {
                 </tr>
               </thead>
               <tbody>
-                {exposures_by_price.map((e) => {
-                  const isSpot = Math.abs(e.strike - state.kpis.spot) < 0.6;
-                  return (
-                    <tr key={e.strike} style={isSpot ? { background: "rgba(56, 189, 248, 0.12)" } : undefined}>
-                      <td style={{ fontWeight: isSpot ? 700 : 500, color: isSpot ? "#38bdf8" : "#e2e8f0" }}>
-                        {e.strike.toFixed(2)}
-                      </td>
-                      <td className={e.gex >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.gex)}</td>
-                      <td className={e.vanna >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.vanna)}</td>
-                      <td className={e.charm >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.charm)}</td>
-                    </tr>
-                  );
-                })}
+                {(() => {
+                  let spotStrike: number | null = null;
+                  let bestDiff = Infinity;
+                  for (const row of exposures_by_price) {
+                    const d = Math.abs(row.strike - state.kpis.spot);
+                    if (d < bestDiff) {
+                      bestDiff = d;
+                      spotStrike = row.strike;
+                    }
+                  }
+                  return exposures_by_price.map((e) => {
+                    const isSpot = e.strike === spotStrike;
+                    return (
+                      <tr key={e.strike} style={isSpot ? { background: "rgba(56, 189, 248, 0.12)" } : undefined}>
+                        <td style={{ fontWeight: isSpot ? 700 : 500, color: isSpot ? "#38bdf8" : "#e2e8f0" }}>
+                          {e.strike.toFixed(2)}
+                        </td>
+                        <td className={e.gex >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.gex)}</td>
+                        <td className={e.vanna >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.vanna)}</td>
+                        <td className={e.charm >= 0 ? "op-pos" : "op-neg"}>{fmtUsd(e.charm)}</td>
+                      </tr>
+                    );
+                  });
+                })()}
               </tbody>
             </table>
           </div>

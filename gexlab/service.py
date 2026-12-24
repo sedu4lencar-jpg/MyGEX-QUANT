@@ -1179,10 +1179,18 @@ def futures_view(ticker: str, override_price: float | None = None, override_basi
             band = (S or 0) * config.FUTURES_STRIKE_BAND
             spot, snaps = schwab.quarterly_quotes(index, c.expiry, (S - band) if S else 0.0,
                                                   (S + band) if S else float("inf"), now, cal)
-            return futures.build(ticker, now=now, cal=cal, market_open=cal.market_open(now),
+            res = futures.build(ticker, now=now, cal=cal, market_open=cal.market_open(now),
                                  payload=futures.alpaca_payload(index, spot, snaps, vendor="schwab"),
                                  trade_at=trade_at, latest_trade=latest, override_price=override_price,
                                  override_basis=override_basis)
+            try:
+                fwd = (res.get("parity") or {}).get("forward")
+                if fwd:
+                    from gexlab.sources.schwab_stream import WORKER
+                    WORKER.state.spots["NQ" if index == "NDX" else "ES"] = float(fwd)
+            except Exception:
+                pass
+            return res
         except SourceError as e:
             log.warning("Schwab futures quotes for %s failed, using the fallback source: %s", index, e)
     if index in config.ALPACA_INDEX:

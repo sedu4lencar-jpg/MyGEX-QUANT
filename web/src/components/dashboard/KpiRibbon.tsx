@@ -2,14 +2,15 @@ import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
-  unit: "NDX" | "NQ";
-  onToggleUnit: () => void;
+  unit: string;
+  unitOptions: string[];
+  onSelectUnit: (u: string) => void;
 }
 
 const fmtNum = (v: number | null | undefined, d = 2) =>
   v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
-export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
+export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Props) {
   const { kpis, day_map } = state;
   const isPosGamma = kpis.regime === "+GAMMA";
   const roroCls =
@@ -21,6 +22,7 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
       : kpis.tech_leadership_pp <= -0.25
       ? "Tech atrasada vs SPX"
       : "Sem liderança clara · tech recuperando";
+  const decimals = kpis.spot >= 1000 ? 1 : 2;
 
   return (
     <div className="op-kpi-ribbon">
@@ -32,21 +34,35 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
               {state.stream.ws_connected ? "AO VIVO" : state.stream.mode.toUpperCase()}
             </span>
           </span>
-          <button type="button" className="op-pill active" onClick={onToggleUnit}>
-            {state.ticker === "NDX" ? unit : state.ticker}
-          </button>
+          {unitOptions.length > 1 ? (
+            <span style={{ display: "inline-flex", gap: 3 }}>
+              {unitOptions.map((u) => (
+                <button
+                  key={u}
+                  type="button"
+                  className={`op-pill ${unit === u ? "active" : ""}`}
+                  style={{ padding: "1px 6px", fontSize: 10 }}
+                  onClick={() => onSelectUnit(u)}
+                >
+                  {u}
+                </button>
+              ))}
+            </span>
+          ) : (
+            <span className="op-pill active">{unit}</span>
+          )}
         </div>
         <div className="op-kpi-value">
-          {fmtNum(kpis.spot, 2)}{" "}
+          {fmtNum(kpis.spot, decimals)}{" "}
           <span style={{ fontSize: 11 }} className={day_map.from_open_pct >= 0 ? "op-pos" : "op-neg"}>
             {day_map.from_open_pct >= 0 ? `+${day_map.from_open_pct.toFixed(2)}%` : `${day_map.from_open_pct.toFixed(2)}%`}
           </span>
         </div>
         <div className="op-kpi-sub">
-          VWAP {fmtNum(kpis.vwap, 2)} ·{" "}
+          VWAP {fmtNum(kpis.vwap, decimals)} ·{" "}
           <span className={kpis.spot >= kpis.vwap ? "op-pos" : "op-neg"}>
             {kpis.spot >= kpis.vwap ? "+" : ""}
-            {fmtNum(kpis.spot - kpis.vwap, 1)} pts
+            {fmtNum(kpis.spot - kpis.vwap, decimals)} pts
           </span>
         </div>
       </div>

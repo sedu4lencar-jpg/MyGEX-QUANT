@@ -56,32 +56,51 @@ def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
     return out
 
 
+def _opt_mid(rec, spot: float) -> float:
+    if rec is None:
+        return spot * 0.005
+    if rec.bid > 0 and rec.ask > 0:
+        return 0.5 * (rec.bid + rec.ask)
+    if rec.last > 0:
+        return rec.last
+    return max(rec.bid, rec.ask, spot * 0.005)
+
+
 def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: str = "oi") -> dict:
+    from gexlab import service
+    from gexlab.engine.calendar import NY, time_to_expiry
+
     st = WORKER.state
     if config.is_demo() and not st.candles_m1:
         st._init_demo_universe()
-    tk = ticker.upper()
-    if tk not in ("NDX", "SPX", "QQQ", "SPY", "GLD", "SLV", "IBIT"):
-        tk = "NDX"
+    tk = (ticker or "NDX").strip().upper()
     st.active_ticker = tk
     if not config.is_demo() and not st.candles_m1.get(tk):
         try:
             WORKER.ensure_ticker_hydrated(tk)
         except Exception:
             pass
+    if not config.is_demo() and not st.chains.get(tk):
+        try:
+            service.cached_chain(tk)
+        except Exception:
+            pass
 
     with st._lock:
         recs = list((st.chains.get(tk) or {}).values())
-        spot = float(st.spots.get(tk, 21240.0))
-        nq_spot = float(st.spots.get("NQ", spot + 75.0)) if tk == "NDX" else float(st.spots.get("ES", spot + 22.0))
+        spot = float(st.spots.get(tk, 21240.0 if tk == "NDX" else (5980.0 if tk == "SPX" else 518.0)))
         qqq_spot = float(st.spots.get("QQQ", 518.0))
         ndx_spot = float(st.spots.get("NDX", qqq_spot * 41.0))
         spy_spot = float(st.spots.get("SPY", 598.0))
         spx_spot = float(st.spots.get("SPX", spy_spot * 10.0))
-        open_px = float(st.session_open.get(tk, spot))
+        nq_raw = st.spots.get("NQ")
+        es_raw = st.spots.get("ES")
+        nq_spot = float(nq_raw) if (nq_raw and abs(float(nq_raw) - ndx_spot) < ndx_spot * 0.15) else round(ndx_spot * 1.004, 2)
+        es_spot = float(es_raw) if (es_raw and abs(float(es_raw) - spx_spot) < spx_spot * 0.15) else round(spx_spot * 1.004, 2)
+        bars = list(st.candles_m1.get(tk, []))
+        open_px_raw = st.session_open.get(tk)
         prev_close_px = float(st.prev_close.get(tk, spot))
         ov_hi, ov_lo = st.overnight_hi_lo.get(tk, (spot * 1.003, spot * 0.997))
-        bars = list(st.candles_m1.get(tk, []))
         eq_day = dict(st.equities_day)
         eq_15m = dict(st.equities_15m)
         macro_hist = {k: list(v) for k, v in st.macro_history.items()}
@@ -95,10 +114,65 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "error": st.status.error,
         }
 
-    # Display unit transform (NDX <-> NQ basis)
-    basis = (nq_spot - spot) if (unit.upper() in ("NQ", "ES") and tk in ("NDX", "SPX")) else 0.0
-    display_spot = round(spot + basis, 2)
+    # Latest NY session candles only (prevents blending yesterday's VWAP/High/Low)
+    if bars:
+        last_ny_date = datetime.fromtimestamp(bars[-1]["time"], tz=NY).date()
+        sess_bars = [b for b in bars if datetime.fromtimestamp(b["time"], tz=NY).date() == last_ny_date]
+        if not sess_bars:
+            sess_bars = bars[-390:]
+    else:
+        sess_bars = []
 
+    open_px = float(open_px_raw) if open_px_raw else (sess_bars[0]["o"] if sess_bars else spot)
+
+    # Display unit transform (QQQ<->MNQ/NDX, NDX<->NQ/MNQ/QQQ, SPY<->MES/SPX, SPX<->ES/MES/SPY, GLD<->XAU, SLV<->XAG, IBIT<->BTC)
+    u = (unit or tk).strip().upper()
+    scale = 1.0
+    offset = 0.0
+    display_unit = tk
+    if tk == "QQQ":
+        if u in ("MNQ", "NQ"):
+            scale = nq_spot / max(spot, 1e-6)
+            display_unit = u
+        elif u == "NDX":
+            scale = ndx_spot / max(spot, 1e-6)
+            display_unit = "NDX"
+    elif tk == "NDX":
+        if u in ("MNQ", "NQ"):
+            offset = nq_spot - spot
+            display_unit = u
+        elif u == "QQQ":
+            scale = qqq_spot / max(spot, 1e-6)
+            display_unit = "QQQ"
+    elif tk == "SPY":
+        if u in ("MES", "ES"):
+            scale = es_spot / max(spot, 1e-6)
+            display_unit = u
+        elif u == "SPX":
+            scale = spx_spot / max(spot, 1e-6)
+            display_unit = "SPX"
+    elif tk == "SPX":
+        if u in ("MES", "ES"):
+            offset = es_spot - spot
+            display_unit = u
+        elif u == "SPY":
+            scale = spy_spot / max(spot, 1e-6)
+            display_unit = "SPY"
+    else:
+        for sec_name, sec_cfg in st.cfg.get("secondary_assets", {}).items():
+            if sec_cfg["etf"] == tk and u == sec_name:
+                scale = float(sec_cfg["ratio"])
+                display_unit = sec_name
+                break
+
+    def _px(v: float | None) -> float | None:
+        return round(v * scale + offset, 2) if v is not None else None
+
+    def _dp(v: float | None) -> float | None:
+        return round(v * scale, 2) if v is not None else None
+
+    display_spot = float(_px(spot))
+    basis = round(display_spot - spot, 2)
     alpha_vol = 0.5 if positions == "oi_vol" else 0.0
 
     # Partition 0DTE vs <= 14DTE
@@ -106,9 +180,6 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     recs_14 = [r for r in recs if r.dte <= 14]
     if not recs_0:
         recs_0 = recs_14
-
-    from gexlab import service
-    from gexlab.engine.calendar import time_to_expiry
 
     now_utc = datetime.now(timezone.utc)
     cal = service.get_calendar(now_utc)
@@ -145,48 +216,55 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     atm_rec_c = min([r for r in recs_0 if r.is_call], key=lambda r: abs(r.strike - spot), default=None)
     atm_rec_p = min([r for r in recs_0 if not r.is_call], key=lambda r: abs(r.strike - spot), default=None)
     iv_atm = 0.5 * ((atm_rec_c.iv if atm_rec_c else 0.20) + (atm_rec_p.iv if atm_rec_p else 0.20))
-    c_mid = 0.5 * (atm_rec_c.bid + atm_rec_c.ask) if atm_rec_c else spot * 0.005
-    p_mid = 0.5 * (atm_rec_p.bid + atm_rec_p.ask) if atm_rec_p else spot * 0.005
+    c_mid = _opt_mid(atm_rec_c, spot)
+    p_mid = _opt_mid(atm_rec_p, spot)
 
-    sess_high = max((b["h"] for b in bars[-390:]), default=spot)
-    sess_low = min((b["l"] for b in bars[-390:]), default=spot)
-    em = compute_expected_move(spot, c_mid, p_mid, iv_atm, session_high=sess_high, session_low=sess_low)
-    sigma_day = max(em["sigma_day"], 1.0)
+    sess_high = max((b["h"] for b in sess_bars), default=spot)
+    sess_low = min((b["l"] for b in sess_bars), default=spot)
+    em_native = compute_expected_move(spot, c_mid, p_mid, iv_atm, session_high=sess_high, session_low=sess_low)
+    em_08_d = float(_dp(em_native["em_08"]))
+    sigma_day_d = max(float(_dp(em_native["sigma_day"])), 0.05)
+    straddle_d = float(_dp(em_native["straddle"]))
 
-    # Shift levels by basis for display
-    def _sh(v: float | None) -> float | None:
-        return round(v + basis, 2) if v is not None else None
+    cw0_d = _px(exp0.call_wall)
+    pw0_d = _px(exp0.put_wall)
+    cw14_d = _px(exp14.call_wall)
+    pw14_d = _px(exp14.put_wall)
+    flip_d = _px(flip)
+    mp0_d = _px(mp0)
+    gp_d = _px(exp14.g_plus)
+    gm_d = _px(exp14.g_minus)
 
-    cw0_d = _sh(exp0.call_wall)
-    pw0_d = _sh(exp0.put_wall)
-    cw14_d = _sh(exp14.call_wall)
-    pw14_d = _sh(exp14.put_wall)
-    flip_d = _sh(flip)
-    mp0_d = _sh(mp0)
-    gp_d = _sh(exp14.g_plus)
-    gm_d = _sh(exp14.g_minus)
-
-    live_snap = {
-        "cw_14d": cw14_d,
-        "cw_0dte": cw0_d,
-        "g_plus": gp_d,
-        "gamma_flip": flip_d,
-        "max_pain": mp0_d,
-        "g_minus": gm_d,
-        "pw_0dte": pw0_d,
-        "pw_14d": pw14_d,
+    # Store SNAPSHOTS always in native tk units, then transform comparison to display_unit
+    native_snap = {
+        "cw_14d": round(exp14.call_wall, 2) if exp14.call_wall is not None else None,
+        "cw_0dte": round(exp0.call_wall, 2) if exp0.call_wall is not None else None,
+        "g_plus": round(exp14.g_plus, 2) if exp14.g_plus is not None else None,
+        "gamma_flip": round(flip, 2) if flip is not None else None,
+        "max_pain": round(mp0, 2) if mp0 is not None else None,
+        "g_minus": round(exp14.g_minus, 2) if exp14.g_minus is not None else None,
+        "pw_0dte": round(exp0.put_wall, 2) if exp0.put_wall is not None else None,
+        "pw_14d": round(exp14.put_wall, 2) if exp14.put_wall is not None else None,
         "net_gex": round(exp14.total_net_gex, 2),
     }
-    SNAPSHOTS.update_live(tk, live_snap)
-    pub_snap = SNAPSHOTS.get_published(tk) or live_snap
-    comparison = SNAPSHOTS.compare(tk)
+    SNAPSHOTS.update_live(tk, native_snap)
+    pub_snap = SNAPSHOTS.get_published(tk) or native_snap
+    raw_cmp = SNAPSHOTS.compare(tk)
+    comparison = []
+    for row in raw_cmp:
+        if row["key"] == "net_gex":
+            comparison.append(row)
+        else:
+            p_tr = _px(row["published"])
+            l_tr = _px(row["live"])
+            d_tr = round(l_tr - p_tr, 2) if (p_tr is not None and l_tr is not None) else None
+            comparison.append({**row, "published": p_tr, "live": l_tr, "delta": d_tr})
 
     # True Volume-Weighted Average Price (VWAP = sum(TP * V) / sum(V))
-    sess_bars = bars[-390:]
     if sess_bars:
         tps = np.array([(b["h"] + b["l"] + b["c"]) / 3.0 for b in sess_bars], dtype=float)
         vols = np.array([max(float(b.get("v", 1.0)), 1.0) for b in sess_bars], dtype=float)
-        vwap = round(float(np.sum(tps * vols) / np.sum(vols)) + basis, 2)
+        vwap = float(_px(float(np.sum(tps * vols) / np.sum(vols))))
     else:
         vwap = display_spot
 
@@ -200,23 +278,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "G-": gm_d,
         "PW 0DTE": pw0_d,
         "PW 14d": pw14_d,
-        "EM +0.8σ": round(display_spot + em["em_08"], 2),
-        "EM -0.8σ": round(display_spot - em["em_08"], 2),
-        "Abertura": round(open_px + basis, 2),
-        "Fechamento D-1": round(prev_close_px + basis, 2),
-        "Máx. Overnight": round(ov_hi + basis, 2),
-        "Mín. Overnight": round(ov_lo + basis, 2),
+        "EM +0.8σ": round(display_spot + em_08_d, 2),
+        "EM -0.8σ": round(display_spot - em_08_d, 2),
+        "Abertura": float(_px(open_px)),
+        "Fechamento D-1": float(_px(prev_close_px)),
+        "Máx. Overnight": float(_px(ov_hi)),
+        "Mín. Overnight": float(_px(ov_lo)),
     }
     zones = cluster_key_zones(
         cand_levels,
         display_spot,
-        sigma_day,
-        session_low=sess_low + basis,
-        session_high=sess_high + basis,
+        sigma_day_d,
+        session_low=float(_px(sess_low)),
+        session_high=float(_px(sess_high)),
     )
 
     # Breadth & Risk-on / Risk-off
-    breadth = compute_sector_breadth(eq_day, eq_15m, nq_price=display_spot, cfg=st.cfg)
+    breadth = compute_sector_breadth(eq_day, eq_15m, nq_price=nq_spot if display_unit in ("NQ", "MNQ") else ndx_spot, cfg=st.cfg)
     semis_row = next((s for s in breadth["sectors"] if s["sector"] == "Semis"), None)
     if semis_row:
         if semis_row["day_pct"] >= 0.30 and semis_row["m15_pct"] >= 0.0:
@@ -286,7 +364,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     max_abs_dex = max(max_abs_dex, 1.0)
     gex_by_strike = [
         {
-            "strike": round(float(k) + basis, 2),
+            "strike": float(_px(float(k))),
             "call_gex": round(float(cg), 2),
             "put_gex": round(float(pg), 2),
             "net_gex": round(float(ng), 2),
@@ -316,17 +394,17 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     regime_label = "+GAMMA" if exp14.total_net_gex >= 0 else "-GAMMA"
     flip_dist_live = round(display_spot - flip_d, 2) if flip_d is not None else None
-    flip_pub = pub_snap.get("gamma_flip")
+    flip_pub = _px(pub_snap.get("gamma_flip"))
     flip_dist_pub = round(display_spot - flip_pub, 2) if flip_pub is not None else None
 
     # Shifted M1 bars for chart
     chart_bars = [
         {
             "time": b["time"],
-            "open": round(b["o"] + basis, 2),
-            "high": round(b["h"] + basis, 2),
-            "low": round(b["l"] + basis, 2),
-            "close": round(b["c"] + basis, 2),
+            "open": float(_px(b["o"])),
+            "high": float(_px(b["h"])),
+            "low": float(_px(b["l"])),
+            "close": float(_px(b["c"])),
         }
         for b in bars
     ]
@@ -352,9 +430,11 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             pass
 
     if tk in ("SPX", "SPY"):
-        ratio_nq = round((display_spot if tk == "SPX" else spx_spot) / spy_spot, 4) if spy_spot > 0 else 10.0
+        ratio_nq = round((es_spot if display_unit in ("ES", "MES") else spx_spot) / spy_spot, 4) if spy_spot > 0 else 10.0
+    elif tk in ("NDX", "QQQ"):
+        ratio_nq = round((nq_spot if display_unit in ("NQ", "MNQ") else ndx_spot) / qqq_spot, 4) if qqq_spot > 0 else 41.0
     else:
-        ratio_nq = round((display_spot if tk == "NDX" else ndx_spot) / qqq_spot, 4) if qqq_spot > 0 else 41.0
+        ratio_nq = round(scale, 4)
 
     # Sessions (Ásia 20h-04h, Pré-mercado 04h-11h30, Pregão NY 11h30-18h BRT)
     sess_defs = [
@@ -371,8 +451,8 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             if pred(dt_brt.hour, dt_brt.minute):
                 sbars.append(b)
         if sbars:
-            shi = round(max(b["h"] for b in sbars) + basis, 2)
-            slo = round(min(b["l"] for b in sbars) + basis, 2)
+            shi = float(_px(max(b["h"] for b in sbars)))
+            slo = float(_px(min(b["l"] for b in sbars)))
             srng = round(shi - slo, 2)
             sstatus = "dentro" if slo <= display_spot <= shi else ("acima" if display_spot > shi else "abaixo")
         else:
@@ -392,7 +472,6 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     lo_25, hi_25 = spot * 0.975, spot * 1.025
     strikes_25 = sorted({r.strike for r in recs if lo_25 <= r.strike <= hi_25})
     if len(strikes_25) > 22:
-        # keep 22 closest to spot, sorted descending
         strikes_25 = sorted(sorted(strikes_25, key=lambda k: abs(k - spot))[:22], reverse=True)
     else:
         strikes_25 = sorted(strikes_25, reverse=True)
@@ -421,7 +500,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         cells = {str(d): round(dte_maps[d].get(kr, 0.0), 2) for d in dtes_avail}
         tot = round(sum(cells.values()), 2)
         matrix_rows.append({
-            "strike": round(k + basis, 2),
+            "strike": float(_px(k)),
             "vol_0dte": int(vol_near_map.get(kr, 0.0)),
             "cells": cells,
             "total": tot,
@@ -454,7 +533,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         ec25 = min(ec, key=lambda r: abs(r.strike - spot * 1.03), default=None)
         ep25 = min(ep, key=lambda r: abs(r.strike - spot * 0.97), default=None)
         e_skew = round(((ep25.iv if ep25 else e_iv) - (ec25.iv if ec25 else e_iv)) * 100.0, 1)
-        e_em = round(spot * e_iv * math.sqrt(max(dte_v, 1) / 252.0), 1)
+        e_em = round(display_spot * e_iv * math.sqrt(max(dte_v, 1) / 252.0), 1)
         coi = sum(r.oi for r in ec)
         poi = sum(r.oi for r in ep)
         cvol = sum(r.volume for r in ec)
@@ -487,7 +566,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         prem = r.volume * px_opt * 100.0
         flow_rows.append({
             "contract": f"{tk} {'CALL' if r.is_call else 'PUT'}",
-            "strike": round(r.strike + basis, 2),
+            "strike": float(_px(r.strike)),
             "dte": r.dte,
             "volume": int(r.volume),
             "oi": int(r.oi),
@@ -502,11 +581,14 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         {"horizon": "15M", "regime": roro["regime"], "summary": "Direção combinada DXY, US10Y e VIX"},
     ]
 
+    open_d = float(_px(open_px))
+    prev_close_d = float(_px(prev_close_px))
+
     return {
         "timestamp": now_utc.isoformat(),
         "ticker": tk,
-        "unit": unit.upper(),
-        "basis": round(basis, 2),
+        "unit": display_unit,
+        "basis": basis,
         "stream": stream_status,
         "kpis": {
             "spot": display_spot,
@@ -546,19 +628,19 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "ratio_nq_chain": ratio_nq,
         },
         "day_map": {
-            "open": round(open_px + basis, 2),
-            "prev_close": round(prev_close_px + basis, 2),
-            "from_open_pts": round(display_spot - (open_px + basis), 2),
-            "from_open_pct": round(((display_spot / (open_px + basis)) - 1.0) * 100.0, 2) if (open_px + basis) > 0 else 0.0,
-            "em_08": em["em_08"],
-            "sigma_day": em["sigma_day"],
-            "em_covered_pct": em["em_covered_pct"],
-            "straddle_remaining": em["straddle"],
-            "overnight_high": round(ov_hi + basis, 2),
-            "overnight_low": round(ov_lo + basis, 2),
+            "open": open_d,
+            "prev_close": prev_close_d,
+            "from_open_pts": round(display_spot - open_d, 2),
+            "from_open_pct": round(((display_spot / open_d) - 1.0) * 100.0, 2) if open_d > 0 else 0.0,
+            "em_08": em_08_d,
+            "sigma_day": sigma_day_d,
+            "em_covered_pct": em_native["em_covered_pct"],
+            "straddle_remaining": straddle_d,
+            "overnight_high": float(_px(ov_hi)),
+            "overnight_low": float(_px(ov_lo)),
             "flip_pub": flip_pub,
             "flip_live": flip_d,
-            "flip_sigma": round(sigma_distance(flip_d, display_spot, sigma_day), 2) if flip_d is not None else 0.0,
+            "flip_sigma": round(sigma_distance(flip_d, display_spot, sigma_day_d), 2) if flip_d is not None else 0.0,
         },
         "zones": zones,
         "comparison": comparison,

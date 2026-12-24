@@ -25,16 +25,23 @@ export default function LevelRuler({ state }: Props) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [zoomNarrow, setZoomNarrow] = useState(false);
   const { levels, kpis, day_map } = state;
-  const sigDay = Math.max(day_map.sigma_day, 0.5);
+  const sigDay = Math.max(day_map.sigma_day, 0.05);
   const spot = kpis.spot;
 
-  const gexByPrice = useMemo(() => {
-    const out = new Map<number, number>();
-    for (const g of state.gex_by_strike) {
-      out.set(Math.round(g.strike * 100), g.net_gex);
-    }
-    return out;
-  }, [state.gex_by_strike]);
+  const findNearestGex = useMemo(() => {
+    const sortedGex = [...state.gex_by_strike].sort((a, b) => a.strike - b.strike);
+    const maxTol = Math.max(0.6, spot * 0.0025);
+    return (px: number): number | undefined => {
+      let best: { diff: number; val: number } | null = null;
+      for (const g of sortedGex) {
+        const diff = Math.abs(g.strike - px);
+        if (diff <= maxTol && (!best || diff < best.diff)) {
+          best = { diff, val: g.net_gex };
+        }
+      }
+      return best?.val;
+    };
+  }, [state.gex_by_strike, spot]);
 
   const rawItems = useMemo(() => {
     const base = [
@@ -89,7 +96,7 @@ export default function LevelRuler({ state }: Props) {
 
     const maxAbsGex = Math.max(1, ...state.gex_by_strike.map((g) => Math.abs(g.net_gex)));
     const rows = sorted.map((it, idx) => {
-      const gVal = gexByPrice.get(Math.round(it.price * 100));
+      const gVal = findNearestGex(it.price);
       const gFrac = gVal != null ? Math.min(1, Math.abs(gVal) / maxAbsGex) : 0.25;
       return {
         ...it,
@@ -105,7 +112,7 @@ export default function LevelRuler({ state }: Props) {
     const flipY = flipItem ? flipItem.y : height * 0.55;
 
     return { rows, spotY, flipY, height };
-  }, [rawItems, spot, sigDay, state.gex_by_strike, gexByPrice]);
+  }, [rawItems, spot, sigDay, state.gex_by_strike, findNearestGex]);
 
   const handleCopyTv = async () => {
     try {
@@ -236,11 +243,19 @@ export default function LevelRuler({ state }: Props) {
           <div style={{ fontFamily: "JetBrains Mono" }}>
             {state.ticker === "SPY" || state.ticker === "SPX"
               ? `SPY ${(levels.spy_spot ?? spot).toFixed(2)} · SPX ${(levels.spx_spot ?? spot).toFixed(2)}`
-              : `QQQ ${levels.qqq_spot.toFixed(2)} · NDX ${(levels.ndx_spot ?? spot).toFixed(2)}`}
+              : state.ticker === "QQQ" || state.ticker === "NDX"
+              ? `QQQ ${levels.qqq_spot.toFixed(2)} · NDX ${(levels.ndx_spot ?? spot).toFixed(2)}`
+              : `${state.ticker} ${spot.toFixed(2)}`}
           </div>
         </div>
         <div>
-          <div className="op-muted" style={{ fontSize: 9 }}>{state.ticker === "SPY" || state.ticker === "SPX" ? "RAZÃO S&P500/CADEIA" : "RAZÃO NAS100/CADEIA"}</div>
+          <div className="op-muted" style={{ fontSize: 9 }}>
+            {state.ticker === "SPY" || state.ticker === "SPX"
+              ? `RAZÃO ${state.unit}/CADEIA`
+              : state.ticker === "QQQ" || state.ticker === "NDX"
+              ? `RAZÃO ${state.unit}/CADEIA`
+              : `ESCALA ${state.unit}`}
+          </div>
           <div style={{ fontFamily: "JetBrains Mono" }}>{levels.ratio_nq_chain.toFixed(4)}</div>
         </div>
         <button type="button" className={`op-btn ${copied ? "active" : "primary"}`} onClick={handleCopyTv}>

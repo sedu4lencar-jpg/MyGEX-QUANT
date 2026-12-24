@@ -59,6 +59,9 @@ export default function DayMapZones({ state }: Props) {
     </div>
   );
 
+  const priceDec = state.kpis.spot >= 1000 ? 0 : 2;
+  const cmpDec = state.kpis.spot >= 1000 ? 1 : 2;
+
   return (
     <div className="op-card">
       <div className="op-card-header">
@@ -76,16 +79,16 @@ export default function DayMapZones({ state }: Props) {
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>EM (0.8σ)</div>
-          <div>±{day_map.em_08.toFixed(1)}</div>
+          <div>±{day_map.em_08.toFixed(cmpDec)}</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>σ do dia</div>
-          <div>{day_map.sigma_day.toFixed(1)} pts</div>
+          <div>{day_map.sigma_day.toFixed(cmpDec)} pts</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Da abertura</div>
           <div className={day_map.from_open_pts >= 0 ? "op-pos" : "op-neg"}>
-            {day_map.from_open_pts >= 0 ? "+" : ""}{day_map.from_open_pts.toFixed(1)}
+            {day_map.from_open_pts >= 0 ? "+" : ""}{day_map.from_open_pts.toFixed(cmpDec)}
           </div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
@@ -94,15 +97,15 @@ export default function DayMapZones({ state }: Props) {
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Straddle restante</div>
-          <div>±{day_map.straddle_remaining.toFixed(1)}</div>
+          <div>±{day_map.straddle_remaining.toFixed(cmpDec)}</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Overnight</div>
-          <div>{day_map.overnight_low.toFixed(0)}–{day_map.overnight_high.toFixed(0)}</div>
+          <div>{day_map.overnight_low.toFixed(priceDec)}–{day_map.overnight_high.toFixed(priceDec)}</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Flip pub → vivo</div>
-          <div>{day_map.flip_pub?.toFixed(0) ?? "—"} → {day_map.flip_live?.toFixed(0) ?? "—"}</div>
+          <div>{day_map.flip_pub != null ? day_map.flip_pub.toFixed(priceDec) : "—"} → {day_map.flip_live != null ? day_map.flip_live.toFixed(priceDec) : "—"}</div>
         </div>
       </div>
 
@@ -129,10 +132,10 @@ export default function DayMapZones({ state }: Props) {
                 return (
                   <tr key={c.key}>
                     <td>{c.label}</td>
-                    <td>{typeof pubVal === "number" ? pubVal.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) : "—"}</td>
-                    <td>{typeof c.live === "number" ? c.live.toLocaleString("pt-BR", { maximumFractionDigits: 1 }) : "—"}</td>
+                    <td>{typeof pubVal === "number" ? pubVal.toLocaleString("pt-BR", { maximumFractionDigits: cmpDec }) : "—"}</td>
+                    <td>{typeof c.live === "number" ? c.live.toLocaleString("pt-BR", { maximumFractionDigits: cmpDec }) : "—"}</td>
                     <td className={(delta ?? 0) >= 0 ? "op-pos" : "op-neg"}>
-                      {delta != null ? `${delta >= 0 ? "+" : ""}${delta.toFixed(1)}` : "—"}
+                      {delta != null ? `${delta >= 0 ? "+" : ""}${delta.toFixed(cmpDec)}` : "—"}
                     </td>
                   </tr>
                 );
