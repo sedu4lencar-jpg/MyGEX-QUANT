@@ -424,10 +424,14 @@ class SchwabStreamWorker:
                             "SLV": "SLV",
                             "IBIT": "IBIT",
                         }
+                        mkt_open = service.get_calendar(datetime.now(timezone.utc)).market_open(datetime.now(timezone.utc))
                         with self.state._lock:
                             for sym, payload in qmap.items():
                                 q = payload.get("quote") or {}
-                                last_px = q.get("lastPrice") or q.get("mark") or q.get("closePrice")
+                                if mkt_open:
+                                    last_px = q.get("lastPrice") or q.get("mark") or q.get("closePrice")
+                                else:
+                                    last_px = q.get("regularMarketLastPrice") or q.get("closePrice") or q.get("lastPrice") or q.get("mark")
                                 open_px = q.get("openPrice")
                                 close_px = q.get("closePrice")
                                 net_pct = q.get("netPercentChange")

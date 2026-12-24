@@ -1153,6 +1153,19 @@ def futures_view(ticker: str, override_price: float | None = None, override_basi
     if load_credentials() is not None:
         src = AlpacaSource(who="futures")
         trade_at, latest = src.trade_at, src.latest_trade
+    elif schwab.connected():
+        def _schwab_spot(sym: str, at=None, lookback_s=None):
+            s_up = sym.upper()
+            try:
+                ch, _, _ = cached_chain(s_up)
+                return ch.spot
+            except Exception:
+                from gexlab.sources.schwab_stream import WORKER
+                px = WORKER.state.spots.get(s_up)
+                if px:
+                    return Spot(float(px), now, "schwab")
+                raise SourceError(f"{s_up} spot unavailable from Schwab", status=503)
+        trade_at = latest = _schwab_spot
     if (config.schwab_serves(index) and source_pref(index) != "alpaca" and schwab.connected()
             and not schwab.cooling_down(f"{index} futures")):
         # Schwab connected and not set aside for this index in Data sources: the live index level and the quarterly AM options from one Schwab request. NDX has no
