@@ -440,10 +440,13 @@ class SchwabStreamWorker:
                                     self.state.equities_15m.setdefault(sym, float(net_pct) / 400.0)
                                 elif sym in sym_to_tk and last_px:
                                     tk_key = sym_to_tk[sym]
-                                    self.state.spots[tk_key] = float(last_px)
+                                    lp = float(last_px)
+                                    self.state.spots[tk_key] = lp
                                     if open_px:
                                         self.state.session_open[tk_key] = float(open_px)
-                                    if close_px:
+                                    if net_pct is not None and abs(float(net_pct)) > 1e-9:
+                                        self.state.prev_close[tk_key] = round(lp / (1.0 + float(net_pct) / 100.0), 4)
+                                    elif close_px:
                                         self.state.prev_close[tk_key] = float(close_px)
                     # Real M1 candles from Schwab price_history for core tickers + active ticker
                     ph_map = {"NDX": "$NDX", "QQQ": "QQQ", "SPX": "$SPX", "SPY": "SPY"}
@@ -475,12 +478,9 @@ class SchwabStreamWorker:
                                         self.state.overnight_hi_lo[tk_key] = (hi, lo)
                         except Exception:
                             pass
-                    # Real 5m history from Schwab price_history for macro proxies (zero delay)
+                    # Real 5m history from Schwab price_history for $VIX and $SPX (zero delay);
+                    # DXY, US02, US10, USDJPY use real index/yield symbols below so displayed levels match 106.x / bps / 157.x
                     schwab_macro_map = {
-                        "DXY": "UUP",
-                        "US02": "SHY",
-                        "US10": "IEF",
-                        "USDJPY": "FXY",
                         "VIX": "$VIX",
                         "SPX": "$SPX",
                     }

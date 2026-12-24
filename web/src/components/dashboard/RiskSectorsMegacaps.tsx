@@ -69,37 +69,75 @@ export default function RiskSectorsMegacaps({ state }: Props) {
           </div>
         </div>
 
-        {/* Col 2: Setores do Nasdaq */}
+        {/* Col 2: Setores do Nasdaq (chart + table) */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflowX: "auto", minWidth: 0 }}>
-          <table className="op-table">
-            <thead>
-              <tr>
-                <th>Setor</th>
-                <th>DIA</th>
-                <th>15M</th>
-                <th>PTS NQ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sectors.map((s) => (
-                <tr key={s.sector}>
-                  <td style={{ whiteSpace: "nowrap" }}>
-                    <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
-                    {s.sector}
-                  </td>
-                  <td className={s.day_pct >= 0 ? "op-pos" : "op-neg"}>
-                    {s.day_pct >= 0 ? `+${s.day_pct.toFixed(2)}%` : `${s.day_pct.toFixed(2)}%`}
-                  </td>
-                  <td className={s.m15_pct >= 0 ? "op-pos" : "op-neg"}>
-                    {s.m15_pct >= 0 ? `+${s.m15_pct.toFixed(2)}%` : `${s.m15_pct.toFixed(2)}%`}
-                  </td>
-                  <td className={s.pts_nq >= 0 ? "op-pos" : "op-neg"}>
-                    {s.pts_nq >= 0 ? `+${s.pts_nq.toFixed(0)}` : s.pts_nq.toFixed(0)}
-                  </td>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
+            <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· peso cap.</span></span>
+            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono" }}>{state.breadth.coverage_weight_pct.toFixed(0)}% índice</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.15fr", gap: 8, alignItems: "center", flex: 1 }}>
+            {/* Multi-line sector trajectory */}
+            {(() => {
+              const w = 150;
+              const h = 92;
+              const maxAbs = Math.max(0.5, ...sectors.map((s) => Math.abs(s.day_pct)));
+              const yOf = (v: number) => h / 2 - (v / maxAbs) * (h / 2 - 10);
+              return (
+                <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 92 }}>
+                  <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="#233044" strokeDasharray="3,3" />
+                  <text x="2" y="10" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">+{maxAbs.toFixed(1)}%</text>
+                  <text x="2" y={h / 2 - 2} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">0%</text>
+                  <text x="2" y={h - 3} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">-{maxAbs.toFixed(1)}%</text>
+                  {sectors.map((s) => {
+                    const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
+                    const mid = (s.day_pct - s.m15_pct) * 0.65;
+                    const pre = (s.day_pct - s.m15_pct);
+                    const pts = [
+                      `0,${yOf(0).toFixed(1)}`,
+                      `${(w * 0.35).toFixed(1)},${yOf(mid).toFixed(1)}`,
+                      `${(w * 0.7).toFixed(1)},${yOf(pre).toFixed(1)}`,
+                      `${w - 4},${yOf(s.day_pct).toFixed(1)}`,
+                    ].join(" ");
+                    return (
+                      <g key={s.sector}>
+                        <polyline fill="none" stroke={col} strokeWidth="1.5" points={pts} />
+                        <circle cx={w - 4} cy={yOf(s.day_pct)} r="2.2" fill={col} />
+                      </g>
+                    );
+                  })}
+                </svg>
+              );
+            })()}
+            <table className="op-table">
+              <thead>
+                <tr>
+                  <th>Setor</th>
+                  <th>DIA</th>
+                  <th>15M</th>
+                  <th>PTS NQ</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sectors.map((s) => (
+                  <tr key={s.sector}>
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
+                      {s.sector}
+                    </td>
+                    <td className={s.day_pct >= 0 ? "op-pos" : "op-neg"}>
+                      {s.day_pct >= 0 ? `+${s.day_pct.toFixed(2)}%` : `${s.day_pct.toFixed(2)}%`}
+                    </td>
+                    <td className={s.m15_pct >= 0 ? "op-pos" : "op-neg"}>
+                      {s.m15_pct >= 0 ? `+${s.m15_pct.toFixed(2)}%` : `${s.m15_pct.toFixed(2)}%`}
+                    </td>
+                    <td className={s.pts_nq >= 0 ? "op-pos" : "op-neg"}>
+                      {s.pts_nq >= 0 ? `+${s.pts_nq.toFixed(0)}` : s.pts_nq.toFixed(0)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131" }} className="op-muted">
             soma dos 5 setores = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)} pts</strong>
             {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong>
