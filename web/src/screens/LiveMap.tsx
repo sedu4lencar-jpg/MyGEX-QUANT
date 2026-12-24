@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { api } from "../api/client";
 import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
-import GuidancePanel from "../components/GuidancePanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
 import { Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
 import { SOURCE_CHANGED_EVENT, openSources } from "../components/DataSources";
@@ -242,7 +241,6 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const futQ = useAsync<FuturesView>(() => api.futures(ticker, { overrideBasis: ov?.basis }), [ticker, map.data, ov?.basis], futOn && m !== null);
   const futData = futOn && futQ.data && futQ.data.ticker === ticker ? futQ.data : null;
   const conv = futOn ? convOf(futData) : null;
-  const exact = m ? { spot: spotOf(m), flips: m.levels.zero_gamma } : null;   // guidance reads at the live spot too
   const setOverride = (o: StoredOverride | null) =>
     setOverrides((cur) => {
       const k = FUT_INDEX[ticker] ?? ticker;
@@ -686,7 +684,6 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <LevelsPanel m={sm} levels={levels} frozen={showFrozen} layout="strip" onExplain={() => setDrawer(true)} fut={conv} />
           {futOn && <FuturesPanel ticker={ticker} f={futData} error={futQ.error} loading={futQ.loading} ov={ov} onOverride={setOverride} />}
           {chartPanel}
-          <GuidancePanel ticker={ticker} expiries={selKey} signed={signedMode} asOf={m?.as_of ?? null} range={rangePct} fut={conv} exact={exact} />
         </div>
       ) : (
         <div className="grid-main">
@@ -694,28 +691,6 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <div className="side">
             {futOn && <FuturesPanel ticker={ticker} f={futData} error={futQ.error} loading={futQ.loading} ov={ov} onOverride={setOverride} />}
             <LevelsPanel m={sm} levels={levels} frozen={showFrozen} layout="grid" onExplain={() => setDrawer(true)} fut={conv} />
-            {m && m.vol_drift !== undefined && <VolDriftCard m={m} onExplain={() => setDrawer(true)} />}
-            <ExpiryPanel m={sm} exps={expList} />
-            {m && m.warnings.length > 0 && (
-              <Panel title="Notes">
-                <ul className="warns">
-                  {m.warnings.map((w, i) => (
-                    <li key={i} className={/stale/i.test(w) ? "amber" : ""}>
-                      {w}
-                    </li>
-                  ))}
-                </ul>
-              </Panel>
-            )}
-            <button type="button" className="drawer-trigger" onClick={() => setDrawer(true)}>
-              <span>
-                <b>How this is calculated</b> · formula, sign, OI date, feed
-              </span>
-              <span className="chip" style={{ height: 24 }}>
-                Open
-              </span>
-            </button>
-            <GuidancePanel ticker={ticker} expiries={selKey} signed={signedMode} asOf={m?.as_of ?? null} range={rangePct} fut={conv} exact={exact} />
           </div>
         </div>
       )}
@@ -1148,7 +1123,6 @@ function LevelsPanel({
           </div>
         ))}
       </div>
-      {m.signed && m.magnitude && <MagnitudeRef mg={m.magnitude} layout={layout} onExplain={onExplain} />}
       {!m.signed && (
         <p className="kpi-note">
           <b>{UNSIGNED_NOTE}</b> {SIDES_NOTE}
@@ -1213,7 +1187,7 @@ function ratioPct(r: number): string {
   return v < 10 ? `${v.toFixed(1)}%` : `${v.toFixed(0)}%`;
 }
 
-function MagnitudeRef({ mg, layout, onExplain }: { mg: Magnitude; layout: "grid" | "strip"; onExplain?: () => void }) {
+export function MagnitudeRef({ mg, layout, onExplain }: { mg: Magnitude; layout: "grid" | "strip"; onExplain?: () => void }) {
   const [mode, setModeState] = useState<MagMode>(readMagMode);
   const setMode = (v: MagMode) => {
     setModeState(v);
@@ -1296,7 +1270,7 @@ function MagnitudeRef({ mg, layout, onExplain }: { mg: Magnitude; layout: "grid"
   );
 }
 
-function ExpiryPanel({ m, exps }: { m: GexMap | null; exps: Expiration[] }) {
+export function ExpiryPanel({ m, exps }: { m: GexMap | null; exps: Expiration[] }) {
   const byDate = new Map(exps.map((e) => [e.date, e]));
   const totalContracts = m ? m.by_expiry.reduce((a, r) => a + r.contracts, 0) : 0;
   const totalGex = m ? m.by_expiry.reduce((a, r) => a + r.net_gex, 0) : 0;
@@ -1635,7 +1609,7 @@ function refSource(vd: VolDrift): string {
   if (r.source === "demo") return "synthetic fixture";
   return "first reading this session";
 }
-function VolDriftCard({ m, onExplain }: { m: GexMap; onExplain?: () => void }) {
+export function VolDriftCard({ m, onExplain }: { m: GexMap; onExplain?: () => void }) {
   const vd = m.vol_drift ?? null;
   const chip = (
     <span className="g-chip" title="No study tests whether IV drift, alone or with the gamma sign, says anything about the moves that follow.">
