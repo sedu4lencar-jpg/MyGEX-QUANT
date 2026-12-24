@@ -5,11 +5,9 @@ import UpdateBanner from "./components/UpdateBanner";
 import { SourcesBadge, SourcesBanner, SourcesDrawer, useOpenSourcesEvent } from "./components/DataSources";
 import type { DataSources } from "./api/types";
 import { useAsync, useHashRoute } from "./lib/hooks";
-import LiveMap from "./screens/LiveMap";
 import PainelOperacional from "./screens/PainelOperacional";
 
 const NAV = [
-  { path: "/live", label: "Live map" },
   { path: "/painel", label: "Painel Operacional" },
 ];
 
@@ -91,7 +89,7 @@ class Boundary extends Component<{ children: ReactNode; resetKey: string }, { er
 }
 
 export default function App() {
-  const { path, params, go } = useHashRoute();
+  const { params, go } = useHashRoute();
   const [meta, setMeta] = useState<TopMeta>({ node: null, progress: null });
   const health = useAsync(() => api.health(), []);
   const demo = MOCK || health.data?.demo === true;
@@ -118,10 +116,9 @@ export default function App() {
   }, [reloadSources]);
 
   // No ticker in the URL: SPY. Since Cboe blocked its free feed (2026-11-20) every map needs Alpaca keys, so a
-  // keyless install opens on SPY and its error says where the keys go.
-  const ticker = (params.get("ticker") || "SPY").toUpperCase();
+  const ticker = (params.get("ticker") || "QQQ").toUpperCase();
   const awaitingDefault = !params.get("ticker") && health.loading;
-  const route = NAV.some((n) => n.path === path) ? path : "/live";
+  const route = "/painel";
 
   const setTicker = useCallback((t: string) => go(route, { ticker: t }), [go, route]);
 
@@ -139,7 +136,7 @@ export default function App() {
               </span>
               <nav className="nav" aria-label="Screens">
                 {NAV.map((n) => (
-                  <a key={n.path} href={`#${n.path}${n.path === "/scorecard" ? "" : `?ticker=${ticker}`}`} aria-current={route === n.path ? "page" : undefined}>
+                  <a key={n.path} href={`#${n.path}?ticker=${ticker}`} aria-current="page">
                     {n.label}
                   </a>
                 ))}
@@ -169,8 +166,7 @@ export default function App() {
                 onChange={setSrcOverride}
               />
               <Boundary resetKey={route}>
-                {route === "/live" && !awaitingDefault && <LiveMap key="live" initialTicker={ticker} onTicker={setTicker} />}
-                {route === "/painel" && <PainelOperacional key="painel" initialTicker={ticker} />}
+                {!awaitingDefault && <PainelOperacional key="painel" initialTicker={ticker} onTicker={setTicker} />}
               </Boundary>
             </main>
 

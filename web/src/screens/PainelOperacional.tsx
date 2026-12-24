@@ -13,6 +13,7 @@ import FolegoPanel from "../components/dashboard/FolegoPanel";
 import LevelRuler from "../components/dashboard/LevelRuler";
 import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
+import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
 const LAYOUT_KEY = "gexlab.painel.layout.v4";
@@ -38,10 +39,16 @@ function readLayout(): Layout {
   return DEFAULT_LAYOUT;
 }
 
-export default function PainelOperacional({ initialTicker = "NDX" }: { initialTicker?: string }) {
-  const ticker = ["NDX", "SPX", "QQQ", "SPY"].includes(initialTicker.toUpperCase())
+export default function PainelOperacional({
+  initialTicker = "QQQ",
+  onTicker,
+}: {
+  initialTicker?: string;
+  onTicker?: (t: string) => void;
+}) {
+  const ticker = ["NDX", "SPX", "QQQ", "SPY", "GLD", "SLV", "IBIT"].includes(initialTicker.toUpperCase())
     ? initialTicker.toUpperCase()
-    : "NDX";
+    : "QQQ";
   const [unit, setUnit] = useState<"NDX" | "NQ">(ticker === "NDX" ? "NDX" : "NQ");
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
@@ -66,7 +73,7 @@ export default function PainelOperacional({ initialTicker = "NDX" }: { initialTi
     } catch {
       /* handled by empty state */
     }
-  }, [unit, sparkWin]);
+  }, [ticker, unit, sparkWin]);
 
   useEffect(() => {
     loadAll();
@@ -84,37 +91,39 @@ export default function PainelOperacional({ initialTicker = "NDX" }: { initialTi
   };
 
   return (
-    <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
-      <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 }}>
-        <button
-          type="button"
-          className={`op-btn ${customizing ? "active" : ""}`}
-          onClick={() => setCustomizing((c) => !c)}
-        >
-          {customizing ? "Salvar layout" : "Personalizar layout"}
-        </button>
-        {customizing && (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <LiveMap initialTicker={ticker} onTicker={onTicker ?? (() => {})} />
+      <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginBottom: 8 }}>
           <button
             type="button"
-            className="op-btn"
-            onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
+            className={`op-btn ${customizing ? "active" : ""}`}
+            onClick={() => setCustomizing((c) => !c)}
           >
-            Resetar
+            {customizing ? "Salvar layout" : "Personalizar layout"}
           </button>
-        )}
-      </div>
-
-      {!state ? (
-        <div className="op-card" style={{ padding: 32, textAlign: "center" }}>
-          Carregando Painel Nasdaq Operacional...
+          {customizing && (
+            <button
+              type="button"
+              className="op-btn"
+              onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
+            >
+              Resetar
+            </button>
+          )}
         </div>
-      ) : (
-        <>
-          <KpiRibbon
-            state={state}
-            unit={unit}
-            onToggleUnit={() => setUnit((u) => (u === "NDX" ? "NQ" : "NDX"))}
-          />
+
+        {!state ? (
+          <div className="op-card" style={{ padding: 32, textAlign: "center" }}>
+            Carregando Painel Operacional...
+          </div>
+        ) : (
+          <>
+            <KpiRibbon
+              state={state}
+              unit={unit}
+              onToggleUnit={() => setUnit((u) => (u === "NDX" ? "NQ" : "NDX"))}
+            />
 
           <ResponsiveGridLayout
             className="layout"
@@ -167,8 +176,9 @@ export default function PainelOperacional({ initialTicker = "NDX" }: { initialTi
               <DashboardFooter state={state} />
             </div>
           </ResponsiveGridLayout>
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
