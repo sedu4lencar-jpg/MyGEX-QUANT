@@ -101,6 +101,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     now_utc = datetime.now(timezone.utc)
     cal = service.get_calendar(now_utc)
+    q_yield = 0.008 if tk in ("NDX", "QQQ") else (0.013 if tk in ("SPX", "SPY") else 0.0)
 
     def _to_arrays(subset):
         K = np.array([r.strike for r in subset], dtype=float)
@@ -108,7 +109,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         for r in subset:
             t_yr = time_to_expiry(now_utc, r.expiry, "PM", cal)
             if t_yr <= 0:
-                t_yr = max(r.dte / 365.0, 1e-4)
+                t_yr = max(r.dte / 365.0, 0.25 / 365.0)
             ts.append(t_yr)
         T = np.array(ts, dtype=float)
         sig = np.array([r.iv for r in subset], dtype=float)
@@ -120,10 +121,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     K0, T0, sig0, oi0, vol0, ic0 = _to_arrays(recs_0)
     K14, T14, sig14, oi14, vol14, ic14 = _to_arrays(recs_14)
 
-    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, volume=vol0, alpha_vol=alpha_vol)
-    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, volume=vol14, alpha_vol=alpha_vol)
+    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, q=q_yield, volume=vol0, alpha_vol=alpha_vol)
+    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, q=q_yield, volume=vol14, alpha_vol=alpha_vol)
 
-    flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, band=0.10, grid_points=200)
+    flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, q=q_yield, band=0.10, grid_points=200)
     flip = nearest_gamma_flip(flips, spot)
     mp0 = compute_max_pain(K0, oi0, ic0)
 
@@ -333,6 +334,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             },
             "roro": roro,
             "tech_leadership_pp": tech_lead,
+            "ndx_pct": round(ndx_ret * 100.0, 2),
+            "spx_pct": round(spx_ret * 100.0, 2),
+            "vix_last": round(macro_hist.get("VIX", [{}])[-1].get("value", 16.0), 2),
         },
         "levels": {
             "cw_14d": cw14_d,

@@ -39,6 +39,9 @@ export interface DashboardState {
       }>;
     };
     tech_leadership_pp: number;
+    ndx_pct?: number;
+    spx_pct?: number;
+    vix_last?: number;
   };
   levels: {
     cw_14d: number | null;

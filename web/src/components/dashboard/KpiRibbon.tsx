@@ -122,7 +122,11 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
             : kpis.tech_leadership_pp.toFixed(2)}{" "}
           p.p.
         </div>
-        <div className="op-kpi-sub">{leadDesc}</div>
+        <div className="op-kpi-sub">
+          {kpis.ndx_pct != null && kpis.spx_pct != null && kpis.vix_last != null
+            ? `NDX ${kpis.ndx_pct >= 0 ? "+" : ""}${kpis.ndx_pct.toFixed(2)}% · SPX ${kpis.spx_pct >= 0 ? "+" : ""}${kpis.spx_pct.toFixed(2)}% · VIX ${kpis.vix_last.toFixed(2)}`
+            : leadDesc}
+        </div>
       </div>
     </div>
   );

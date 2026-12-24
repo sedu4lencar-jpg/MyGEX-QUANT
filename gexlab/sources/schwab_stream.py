@@ -168,19 +168,20 @@ class HybridMarketState:
                 pts.append({"ts": ts, "value": round(val, 4)})
             self.macro_history[key] = pts
 
-        # Generate M1 candles with realistic U-shaped intraday volume for true VWAP
+        # Generate 7440 M1 candles (~5.1 days = 124h) so 1h (124) & 4h (31) have >= 30 closed bars
+        n_m1 = 7440
         for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
             base_px = self.session_open.get(tk, 21180.0)
             bars = []
             px = base_px
             step_vol = base_px * 0.00045
-            for i in range(720):
-                ts_dt = now - timedelta(minutes=719 - i)
+            for i in range(n_m1):
+                ts_dt = now - timedelta(minutes=n_m1 - 1 - i)
                 o = px
-                c = max(o + float(rng.normal(0.02 * step_vol, step_vol)), 1.0)
+                c = max(o + float(rng.normal(0.005 * step_vol, step_vol)), 1.0)
                 h = max(o, c) + abs(float(rng.normal(0, step_vol * 0.5)))
                 l = min(o, c) - abs(float(rng.normal(0, step_vol * 0.5)))
-                u_shape = 1.0 + 1.4 * ((i / 720.0 - 0.5) ** 2)
+                u_shape = 1.0 + 1.4 * (((i % 390) / 390.0 - 0.5) ** 2)
                 vol = int(max(100, rng.integers(800, 3200) * u_shape))
                 bars.append({
                     "time": int(ts_dt.timestamp()),
@@ -197,6 +198,14 @@ class HybridMarketState:
                 self.spots["NQ"] = round(px + 75.0, 2)
             elif tk == "SPX":
                 self.spots["ES"] = round(px + 22.0, 2)
+                # Sync macro_history["SPX"] with the last 288 5m points from SPX M1 bars
+                self.macro_history["SPX"] = [
+                    {
+                        "ts": datetime.fromtimestamp(b["time"], tz=timezone.utc).isoformat(),
+                        "value": b["c"],
+                    }
+                    for b in bars[-1440::5]
+                ]
 
         # Build initial chains for NDX, SPX, GLD, SLV, IBIT
         for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
@@ -301,8 +310,10 @@ class HybridMarketState:
                 if iv is not None and iv > 0:
                     rec.iv = float(iv) if iv < 3.0 else float(iv) / 100.0
                 if volume is not None and volume >= rec.prev_volume:
+                    if rec.prev_volume == 0.0 and rec.volume > 0.0:
+                        rec.prev_volume = float(rec.volume)
                     dv = volume - rec.prev_volume
-                    if dv > 0 and rec.bid > 0 and rec.ask > 0:
+                    if dv > 0 and rec.bid > 0 and rec.ask > 0 and rec.prev_volume > 0.0:
                         sgn = lee_ready_sign(rec.last, rec.bid, rec.ask, rec.prev_price)
                         rec.delta_volume += sgn * dv
                     rec.prev_volume = float(volume)

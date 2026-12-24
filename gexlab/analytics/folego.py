@@ -282,7 +282,8 @@ def analyze_timeframe(candles: Sequence[dict], timeframe: str) -> dict:
         st = _evaluate_index(idx, highs, lows, closes, rsi, hist, adx, er, ema20, atr14)
         if st["status"] == curr["status"]:
             matches += 1
-            if uptrend:
+            hist_up = closes[idx] >= ema20[idx] if np.isfinite(ema20[idx]) else uptrend
+            if hist_up:
                 if float(np.max(highs[idx + 1: idx + 7])) > float(highs[idx]):
                     hits += 1
             else:

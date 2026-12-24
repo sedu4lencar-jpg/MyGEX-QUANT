@@ -267,22 +267,27 @@ def find_gamma_flips(
         g = compute_greeks_vectorized(s, K_arr, T_eff, r, q, sig_eff, call_mask)
         return float(np.sum(weights * g.gamma) * s * s * 0.01)
 
-    grid = np.linspace(S0 * (1.0 - band), S0 * (1.0 + band), grid_points)
-    vals = np.array([net_gex_scalar(float(s)) for s in grid], dtype=float)
+    def _scan(b: float) -> list[float]:
+        grid = np.linspace(S0 * (1.0 - b), S0 * (1.0 + b), grid_points)
+        vals = np.array([net_gex_scalar(float(s)) for s in grid], dtype=float)
+        found: list[float] = []
+        for i in range(len(grid) - 1):
+            va, vb = vals[i], vals[i + 1]
+            if va == 0.0:
+                found.append(float(grid[i]))
+            elif (va > 0.0) != (vb > 0.0):
+                try:
+                    root = float(brentq(net_gex_scalar, float(grid[i]), float(grid[i + 1]), xtol=1e-4))
+                    found.append(root)
+                except ValueError:
+                    pass
+        if vals[-1] == 0.0:
+            found.append(float(grid[-1]))
+        return found
 
-    roots: list[float] = []
-    for i in range(len(grid) - 1):
-        va, vb = vals[i], vals[i + 1]
-        if va == 0.0:
-            roots.append(float(grid[i]))
-        elif (va > 0.0) != (vb > 0.0):
-            try:
-                root = float(brentq(net_gex_scalar, float(grid[i]), float(grid[i + 1]), xtol=1e-4))
-                roots.append(root)
-            except ValueError:
-                pass
-    if vals[-1] == 0.0:
-        roots.append(float(grid[-1]))
+    roots = _scan(band)
+    if not roots and band < 0.15:
+        roots = _scan(0.15)
     return roots
 
 

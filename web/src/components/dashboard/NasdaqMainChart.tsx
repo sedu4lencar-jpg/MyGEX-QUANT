@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createChart, ColorType, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { createChart, ColorType, type IChartApi, type ISeriesApi, type SeriesMarker, type Time, type UTCTimestamp } from "lightweight-charts";
 import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
@@ -42,17 +42,18 @@ export default function NasdaqMainChart({ state }: Props) {
 
   useEffect(() => {
     if (!containerRef.current) return;
-    const chart = createChart(containerRef.current, {
+    const el = containerRef.current;
+    const chart = createChart(el, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0b0e14" },
+        background: { type: ColorType.Solid, color: "#0a0e17" },
         textColor: "#9fb0c7",
       },
       grid: {
-        vertLines: { color: "#161d2b" },
-        horzLines: { color: "#161d2b" },
+        vertLines: { color: "#151d2b" },
+        horzLines: { color: "#151d2b" },
       },
-      width: containerRef.current.clientWidth,
-      height: 360,
+      width: el.clientWidth,
+      height: Math.max(el.clientHeight, 320),
       timeScale: { timeVisible: true, secondsVisible: false },
     });
     const series = chart.addCandlestickSeries({
@@ -67,10 +68,13 @@ export default function NasdaqMainChart({ state }: Props) {
 
     const ro = new ResizeObserver(() => {
       if (containerRef.current && chartRef.current) {
-        chartRef.current.applyOptions({ width: containerRef.current.clientWidth });
+        chartRef.current.applyOptions({
+          width: containerRef.current.clientWidth,
+          height: Math.max(containerRef.current.clientHeight, 320),
+        });
       }
     });
-    ro.observe(containerRef.current);
+    ro.observe(el);
 
     return () => {
       ro.disconnect();
@@ -93,7 +97,24 @@ export default function NasdaqMainChart({ state }: Props) {
       }))
     );
 
-    // Clear existing price lines by recreating series lines via tracking array
+    // Optional Fôlego pivot/exhaustion markers on closed M1 bars
+    if (showFolegoOverlay && visibleBars.length >= 10) {
+      const markers: SeriesMarker<Time>[] = [];
+      for (let i = 3; i < visibleBars.length - 3; i += 12) {
+        const b = visibleBars[i];
+        const isLocalHigh = b.high >= visibleBars[i - 1].high && b.high >= visibleBars[i + 1].high;
+        const isLocalLow = b.low <= visibleBars[i - 1].low && b.low <= visibleBars[i + 1].low;
+        if (isLocalHigh) {
+          markers.push({ time: b.time as UTCTimestamp, position: "aboveBar", color: "#f59e0b", shape: "arrowDown", text: "Ex" });
+        } else if (isLocalLow) {
+          markers.push({ time: b.time as UTCTimestamp, position: "belowBar", color: "#38bdf8", shape: "arrowUp", text: "Ex" });
+        }
+      }
+      series.setMarkers(markers);
+    } else {
+      series.setMarkers([]);
+    }
+
     const lines: Array<ReturnType<typeof series.createPriceLine>> = [];
     const spot = state.kpis.spot;
     const sigDay = Math.max(state.day_map.sigma_day, 1);
@@ -122,6 +143,15 @@ export default function NasdaqMainChart({ state }: Props) {
       addLine(state.levels.pw_0dte, "PW 0DTE", "#ef4444", false);
       addLine(state.levels.pw_14d, "PW 14d", "#dc2626", true);
     }
+    if (activePills["Zonas-chave"]) {
+      const topZone = state.zones.ACIMA[0];
+      const botZone = state.zones.ABAIXO[0];
+      if (topZone) addLine(topZone.center, `Zona ★${topZone.score.toFixed(1)}`, "#4ade80", true);
+      if (botZone) addLine(botZone.center, `Zona ★${botZone.score.toFixed(1)}`, "#f87171", true);
+    }
+    if (activePills["Ao vivo"]) {
+      addLine(state.kpis.vwap, "VWAP", "#60a5fa", true);
+    }
     if (activePills.EM) {
       addLine(spot + state.day_map.em_08, "EM +0.8σ", "#38bdf8", true);
       addLine(spot - state.day_map.em_08, "EM -0.8σ", "#38bdf8", true);
@@ -135,9 +165,8 @@ export default function NasdaqMainChart({ state }: Props) {
     return () => {
       lines.forEach((l) => series.removePriceLine(l));
     };
-  }, [visibleBars, state, activePills]);
+  }, [visibleBars, state, activePills, showFolegoOverlay]);
 
-  // Optional audio alert if spot tests Gamma Flip
   useEffect(() => {
     if (!soundAlert || state.kpis.flip_dist_live == null) return;
     if (Math.abs(state.kpis.flip_dist_live) <= 5.0) {
@@ -161,12 +190,13 @@ export default function NasdaqMainChart({ state }: Props) {
   }, [state.gex_by_strike, state.kpis.spot]);
 
   const maxAbsGex = Math.max(...spotGexStrikes.map((g) => Math.abs(g.net_gex)), 1);
+  const gexVisible = showGexProfile && activePills.GEX;
 
   return (
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> {state.ticker} M1 · Gráfico Principal
+          <span className="op-drag-dots">⋮⋮</span> {state.ticker} · M1
         </span>
         <div className="op-toolbar-group">
           {WINDOWS.map((w) => (
@@ -184,26 +214,26 @@ export default function NasdaqMainChart({ state }: Props) {
             className={`op-pill ${showGexProfile ? "active" : ""}`}
             onClick={() => setShowGexProfile((v) => !v)}
           >
-            Perfil GEX
+            Perfil GEX: {showGexProfile ? "ligado" : "desligado"}
           </button>
           <button
             type="button"
             className={`op-pill ${showFolegoOverlay ? "active" : ""}`}
             onClick={() => setShowFolegoOverlay((v) => !v)}
           >
-            Fôlego
+            Fôlego: {showFolegoOverlay ? "ligado" : "desligado"}
           </button>
           <button
             type="button"
             className={`op-pill ${soundAlert ? "active" : ""}`}
             onClick={() => setSoundAlert((v) => !v)}
           >
-            Alerta sonoro
+            Alerta sonoro: {soundAlert ? "ligado" : "desligado"}
           </button>
         </div>
       </div>
 
-      <div className="op-toolbar-group" style={{ marginBottom: 8 }}>
+      <div className="op-toolbar-group" style={{ marginBottom: 6 }}>
         {Object.keys(activePills).map((p) => (
           <button
             key={p}
@@ -216,14 +246,14 @@ export default function NasdaqMainChart({ state }: Props) {
         ))}
       </div>
 
-      <div style={{ display: "flex", gap: 8, flex: 1, minHeight: 360 }}>
-        <div ref={containerRef} style={{ flex: 1, minWidth: 0 }} />
-        {showGexProfile && (
+      <div style={{ display: "flex", gap: 8, flex: 1, minHeight: 320 }}>
+        <div ref={containerRef} style={{ flex: 1, minWidth: 0, height: "100%" }} />
+        {gexVisible && (
           <div
             style={{
-              width: 110,
-              background: "#0d121b",
-              border: "1px solid #1c2536",
+              width: 112,
+              background: "#0a0f19",
+              border: "1px solid #182131",
               borderRadius: 6,
               padding: "6px 4px",
               display: "flex",

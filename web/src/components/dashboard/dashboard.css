@@ -109,6 +109,7 @@
 
 .op-kpi-value {
   font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 17px;
   font-weight: 700;
   color: #f0f6fc;
@@ -116,6 +117,7 @@
 
 .op-kpi-sub {
   font-family: "JetBrains Mono", monospace;
+  font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: #7d8da6;
 }

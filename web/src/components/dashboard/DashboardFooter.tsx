@@ -25,7 +25,7 @@ export default function DashboardFooter({ state, whatIf }: Props) {
         </span>
         <span className="op-badge ok">AO VIVO</span>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1.1fr", gap: 12, flex: 1, overflow: "hidden" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1fr 1.1fr", gap: 12, flex: 1, overflow: "auto" }}>
         {/* 1. GEX por strike +-5% */}
         <div style={{ background: "#0d121b", borderRadius: 6, padding: 8, overflowY: "auto" }}>
           <div style={{ fontSize: 10, fontWeight: 700, color: "#8b9bb4", marginBottom: 6 }}>GEX POR STRIKE (±5%)</div>
