@@ -4,55 +4,130 @@ interface Props {
   state: DashboardState;
 }
 
-function tileColor(chg: number): string {
-  const clamped = Math.max(-3, Math.min(3, chg));
-  const intensity = Math.abs(clamped) / 3;
-  if (clamped >= 0) {
-    return `rgba(22, 163, 74, ${0.22 + intensity * 0.65})`;
-  }
-  return `rgba(220, 38, 38, ${0.22 + intensity * 0.65})`;
+function tileBg(chg: number): string {
+  const c = Math.max(-3, Math.min(3, chg));
+  const t = Math.abs(c) / 3;
+  if (c >= 0) return `rgba(20, 83, 75, ${0.45 + t * 0.5})`;
+  return `rgba(127, 29, 29, ${0.45 + t * 0.5})`;
 }
 
 export default function NasdaqHeatmap({ state }: Props) {
-  const sectors = state.breadth.sectors.map((s) => s.sector);
   const items = state.breadth.heatmap;
+  const bySec = (name: string) => items.filter((i) => i.sector === name);
+  const secRet = (name: string) => state.breadth.sectors.find((s) => s.sector === name)?.day_pct ?? 0;
+
+  const renderTile = (t: { ticker: string; change_pct: number }, big = false) => (
+    <div
+      key={t.ticker}
+      style={{
+        background: tileBg(t.change_pct),
+        border: "1px solid #0a0e17",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 4,
+        fontFamily: "JetBrains Mono",
+        overflow: "hidden",
+      }}
+    >
+      <span style={{ fontSize: big ? 13 : 10, fontWeight: 700, color: "#f8fafc" }}>{t.ticker}</span>
+      <span style={{ fontSize: big ? 11 : 9, color: t.change_pct >= 0 ? "#86efac" : "#fca5a5" }}>
+        {t.change_pct >= 0 ? `+${t.change_pct.toFixed(2)}%` : `${t.change_pct.toFixed(2)}%`}
+      </span>
+    </div>
+  );
+
+  const tech = bySec("Tecnologia");
+  const semis = bySec("Semis");
+  const comm = bySec("Comunicação");
+  const disc = bySec("Cons. discricionário");
+  const bas = bySec("Cons. básico");
 
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">⋮⋮ Mapa de Calor Nasdaq 100 (29 ações)</span>
-        <span className="op-muted">-3% a +3%</span>
+        <span className="op-drag-handle">
+          <span className="op-drag-dots">⋮⋮</span> Mapa de calor · Nasdaq 100 (29 ações)
+        </span>
+        <span className="op-muted">{state.breadth.coverage_weight_pct.toFixed(0)}% índice</span>
       </div>
-      <div className="op-treemap">
-        {sectors.map((sec) => {
-          const group = items.filter((i) => i.sector === sec);
-          return (
-            <div key={sec}>
-              <div style={{ fontSize: 10, fontWeight: 700, color: "#8b9bb4", marginBottom: 4 }}>{sec}</div>
-              <div className="op-sector-tiles">
-                {group.map((tile) => {
-                  const flexGrow = Math.max(1, Math.round(tile.weight));
-                  return (
-                    <div
-                      key={tile.ticker}
-                      className="op-tile"
-                      style={{
-                        background: tileColor(tile.change_pct),
-                        flexGrow,
-                        flexBasis: `${Math.max(58, tile.weight * 12)}px`,
-                      }}
-                    >
-                      <span style={{ fontSize: 11, fontWeight: 700 }}>{tile.ticker}</span>
-                      <span style={{ fontSize: 10 }}>
-                        {tile.change_pct >= 0 ? `+${tile.change_pct.toFixed(2)}%` : `${tile.change_pct.toFixed(2)}%`}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
+
+      {/* Proportional 3-column sector treemap */}
+      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.1fr 0.85fr", gap: 4, flex: 1, minHeight: 280 }}>
+        {/* Col 1: Tecnologia */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>
+            Tecnologia <span className={secRet("Tecnologia") >= 0 ? "op-pos" : "op-neg"}>{secRet("Tecnologia").toFixed(2)}%</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateRows: "1.3fr 1.2fr 0.9fr", gap: 2, flex: 1 }}>
+            {tech[0] && renderTile(tech[0], true)}
+            {tech[1] && renderTile(tech[1], true)}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 2 }}>
+              {tech.slice(2).map((t) => renderTile(t, false))}
             </div>
-          );
-        })}
+          </div>
+        </div>
+
+        {/* Col 2: Semis + Cons. discricionário */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1.5 }}>
+            <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>
+              Semicondutores <span className={secRet("Semis") >= 0 ? "op-pos" : "op-neg"}>{secRet("Semis").toFixed(2)}%</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1.3fr 1fr", gap: 2, flex: 1 }}>
+              {semis[0] && renderTile(semis[0], true)}
+              {semis[1] && renderTile(semis[1], true)}
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 2, flex: 0.9 }}>
+              {semis.slice(2).map((t) => renderTile(t, false))}
+            </div>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 0.8 }}>
+            <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>
+              Cons. discricionário <span className={secRet("Cons. discricionário") >= 0 ? "op-pos" : "op-neg"}>{secRet("Cons. discricionário").toFixed(2)}%</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 0.7fr", gap: 2, flex: 1 }}>
+              {disc.map((t, i) => renderTile(t, i < 2))}
+            </div>
+          </div>
+        </div>
+
+        {/* Col 3: Comunicação + Cons. básico */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 1.3 }}>
+            <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>
+              Comunicação <span className={secRet("Comunicação") >= 0 ? "op-pos" : "op-neg"}>{secRet("Comunicação").toFixed(2)}%</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateRows: "1fr 1fr 0.6fr", gap: 2, flex: 1 }}>
+              {comm.map((t, i) => renderTile(t, i < 2))}
+            </div>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: 0.9 }}>
+            <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>
+              Cons. básico <span className={secRet("Cons. básico") >= 0 ? "op-pos" : "op-neg"}>{secRet("Cons. básico").toFixed(2)}%</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 2, flex: 1 }}>
+              {bas.map((t) => renderTile(t, false))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Color scale legend */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, 1fr)", gap: 2, marginTop: 6, fontSize: 9, fontFamily: "JetBrains Mono", textAlign: "center" }}>
+        {["-3%", "-2%", "-1%", "0%", "+1%", "+2%", "+3%"].map((lbl, idx) => (
+          <div
+            key={lbl}
+            style={{
+              background: idx < 3 ? `rgba(127,29,29,${0.9 - idx * 0.2})` : idx === 3 ? "#1e293b" : `rgba(20,83,75,${0.3 + (idx - 3) * 0.2})`,
+              padding: "2px 0",
+              borderRadius: 2,
+            }}
+          >
+            {lbl}
+          </div>
+        ))}
       </div>
     </div>
   );

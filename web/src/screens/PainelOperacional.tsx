@@ -91,7 +91,7 @@ export default function PainelOperacional() {
   };
 
   return (
-    <div className="op-dashboard" ref={containerRef as React.RefObject<HTMLDivElement>}>
+    <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
       <div className="op-toolbar">
         <div className="op-toolbar-group">
           <strong style={{ fontSize: 14 }}>Painel Operacional Quantitativo</strong>

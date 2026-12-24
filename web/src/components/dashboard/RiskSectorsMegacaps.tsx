@@ -4,55 +4,72 @@ interface Props {
   state: DashboardState;
 }
 
+const SECTOR_COLORS: Record<string, string> = {
+  Semis: "#38bdf8",
+  Tecnologia: "#3b82f6",
+  "Comunicação": "#a855f7",
+  "Cons. discricionário": "#f59e0b",
+  "Cons. básico": "#14b8a6",
+};
+
 export default function RiskSectorsMegacaps({ state }: Props) {
   const { roro } = state.kpis;
   const { sectors, total_pts_nq, megacaps } = state.breadth;
-  // Map score [-10, 10] to angle [-90, 90]
   const angle = Math.max(-90, Math.min(90, (roro.score / 10) * 90));
-  const negBeta = state.synthetic_macro?.negative_beta_assets ?? [];
+  const totalM15Pts = sectors.reduce((acc, s) => acc + (s.m15_pct / 100) * state.kpis.spot * (s.weight_pct / 100), 0);
 
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">⋮⋮ Risk-On/Off · Setores · Megacaps</span>
+        <span className="op-drag-handle">
+          <span className="op-drag-dots">⋮⋮</span> RISCO, SETORES E MEGACAPS
+        </span>
         <span className="op-muted">Cobertura NDX: {state.breadth.coverage_weight_pct.toFixed(1)}%</span>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.2fr 0.9fr", gap: 12, flex: 1, overflow: "hidden" }}>
-        {/* Col 1: Semicircular Gauge + Contribution Matrix */}
-        <div style={{ background: "#0d121b", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
-            <svg viewBox="0 0 160 92" style={{ width: 150, height: 82 }}>
-              <path d="M 15 80 A 65 65 0 0 1 145 80" fill="none" stroke="#1f293a" strokeWidth="12" strokeLinecap="round" />
-              <path d="M 15 80 A 65 65 0 0 1 55 21" fill="none" stroke="#ef4444" strokeWidth="10" strokeLinecap="round" />
-              <path d="M 105 21 A 65 65 0 0 1 145 80" fill="none" stroke="#22c55e" strokeWidth="10" strokeLinecap="round" />
-              <g transform={`translate(80, 80) rotate(${angle})`}>
-                <line x1="0" y1="0" x2="0" y2="-52" stroke="#f8fafc" strokeWidth="2.5" strokeLinecap="round" />
-                <circle cx="0" cy="0" r="4.5" fill="#3b82f6" />
+      <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1.25fr 0.95fr", gap: 10, flex: 1, overflow: "hidden" }}>
+        {/* Col 1: Gauge + 5-asset table side by side */}
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 110 }}>
+            <svg viewBox="0 0 140 84" style={{ width: 110, height: 68 }}>
+              <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
+              <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
+              <path d="M 90 20 A 56 56 0 0 1 126 72" fill="none" stroke="#22c55e" strokeWidth="8" strokeLinecap="round" />
+              <g transform={`translate(70, 72) rotate(${angle})`}>
+                <line x1="0" y1="0" x2="0" y2="-44" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
+                <circle cx="0" cy="0" r="3.5" fill="#3b82f6" />
               </g>
-              <text x="80" y="74" textAnchor="middle" fill="#e6edf3" fontSize="13" fontWeight="700" fontFamily="JetBrains Mono">
-                {roro.score >= 0 ? `+${roro.score}` : roro.score} ({roro.regime})
-              </text>
             </svg>
-          </div>
-          <div style={{ fontSize: 10, display: "grid", gridTemplateColumns: "repeat(5, 1fr)", gap: 4, textAlign: "center" }}>
-            {roro.contributions.map((c) => (
-              <div key={c.asset} style={{ background: "#121722", padding: "3px 2px", borderRadius: 4 }}>
-                <div className="op-muted">{c.asset}</div>
-                <div className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                  {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
-                </div>
-              </div>
-            ))}
-          </div>
-          {negBeta.length > 0 && (
-            <div style={{ fontSize: 10, marginTop: 4 }} className="op-muted">
-              Hedge β&lt;0: <span className="op-warn">{negBeta.join(", ")}</span>
+            <div style={{ fontSize: 12, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
+              {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
             </div>
-          )}
+          </div>
+
+          <table className="op-table" style={{ fontSize: 10 }}>
+            <thead>
+              <tr>
+                <th>Ativo</th>
+                <th>15m</th>
+                <th>D1</th>
+                <th>Pts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {roro.contributions.map((c) => (
+                <tr key={c.asset}>
+                  <td>{c.label}</td>
+                  <td className={c.z_15m >= 0 ? "op-pos" : "op-neg"}>{c.z_15m.toFixed(2)}σ</td>
+                  <td className={c.z_d1 >= 0 ? "op-pos" : "op-neg"}>{c.z_d1.toFixed(2)}σ</td>
+                  <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                    {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
 
         {/* Col 2: Setores do Nasdaq */}
-        <div style={{ background: "#0d121b", borderRadius: 6, padding: 8, overflowY: "auto" }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflowY: "auto" }}>
           <table className="op-table">
             <thead>
               <tr>
@@ -65,7 +82,10 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             <tbody>
               {sectors.map((s) => (
                 <tr key={s.sector}>
-                  <td>{s.sector}</td>
+                  <td>
+                    <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
+                    {s.sector}
+                  </td>
                   <td className={s.day_pct >= 0 ? "op-pos" : "op-neg"}>
                     {s.day_pct >= 0 ? `+${s.day_pct.toFixed(2)}%` : `${s.day_pct.toFixed(2)}%`}
                   </td>
@@ -73,42 +93,37 @@ export default function RiskSectorsMegacaps({ state }: Props) {
                     {s.m15_pct >= 0 ? `+${s.m15_pct.toFixed(2)}%` : `${s.m15_pct.toFixed(2)}%`}
                   </td>
                   <td className={s.pts_nq >= 0 ? "op-pos" : "op-neg"}>
-                    {s.pts_nq >= 0 ? `+${s.pts_nq.toFixed(1)}` : s.pts_nq.toFixed(1)}
+                    {s.pts_nq >= 0 ? `+${s.pts_nq.toFixed(0)}` : s.pts_nq.toFixed(0)}
                   </td>
                 </tr>
               ))}
-              <tr style={{ fontWeight: 700, borderTop: "1px solid #2b384e" }}>
-                <td>TOTAL</td>
-                <td colSpan={2} className="op-muted">Contribuição</td>
-                <td className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>
-                  {total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(1)}` : total_pts_nq.toFixed(1)}
-                </td>
-              </tr>
             </tbody>
           </table>
+          <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131" }} className="op-muted">
+            soma dos 5 setores = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)} pts</strong>
+            {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong>
+          </div>
         </div>
 
         {/* Col 3: Megacaps */}
-        <div style={{ background: "#0d121b", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11, fontWeight: 700 }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700 }}>
             <span>Megacaps</span>
             <span>
               <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px" }}>
             {megacaps.items.map((m) => (
               <div
                 key={m.ticker}
                 style={{
-                  background: m.change_pct >= 0 ? "rgba(34,197,94,0.12)" : "rgba(239,68,68,0.12)",
-                  border: `1px solid ${m.change_pct >= 0 ? "rgba(34,197,94,0.3)" : "rgba(239,68,68,0.3)"}`,
-                  borderRadius: 5,
-                  padding: "4px 6px",
                   display: "flex",
                   justifyContent: "space-between",
                   fontSize: 11,
                   fontFamily: "JetBrains Mono",
+                  padding: "3px 0",
+                  borderBottom: "1px solid #141c2b",
                 }}
               >
                 <span style={{ fontWeight: 700 }}>{m.ticker}</span>

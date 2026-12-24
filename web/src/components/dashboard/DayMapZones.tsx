@@ -16,45 +16,60 @@ export default function DayMapZones({ state, onFreeze }: Props) {
     if (!file) return;
     try {
       const txt = await file.text();
-      const parsed = JSON.parse(txt);
-      setExtRef(parsed);
+      setExtRef(JSON.parse(txt));
     } catch {
       /* ignore invalid JSON */
     }
   };
 
-  const renderZoneGroup = (title: string, list: KeyZoneItem[]) => (
+  const renderZoneGroup = (title: string, list: KeyZoneItem[], dotColor: string) => (
     <div style={{ marginBottom: 6 }}>
-      <div style={{ fontSize: 10, fontWeight: 700, color: "#8b9bb4", marginBottom: 3 }}>{title}</div>
+      <div style={{ fontSize: 9.5, fontWeight: 700, color: "#7d8da6", marginBottom: 3 }}>{title}</div>
       {list.length === 0 ? (
         <div style={{ fontSize: 10 }} className="op-muted">Nenhuma zona</div>
       ) : (
-        list.map((z, idx) => (
-          <div
-            key={`${title}-${idx}`}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              fontSize: 10,
-              fontFamily: "JetBrains Mono",
-              padding: "3px 6px",
-              background: "#0d121b",
-              borderRadius: 4,
-              marginBottom: 2,
-            }}
-          >
-            <span>
-              {z.min_price.toFixed(0)}–{z.max_price.toFixed(0)}{" "}
-              <span className="op-muted">({z.factors.join(" + ")})</span>
-            </span>
-            <span>
-              <span className="op-warn">★{z.score.toFixed(1)}</span>{" "}
-              <span className={`op-badge ${z.status === "testando" ? "warn" : z.status === "intacta" ? "ok" : ""}`}>
-                {z.status}
-              </span>
-            </span>
-          </div>
-        ))
+        list.map((z, idx) => {
+          const barPct = Math.min(100, (z.score / 10) * 100);
+          return (
+            <div
+              key={`${title}-${idx}`}
+              style={{
+                background: "#0a0f19",
+                border: "1px solid #182131",
+                borderRadius: 5,
+                padding: "4px 7px",
+                marginBottom: 3,
+                fontFamily: "JetBrains Mono",
+                fontSize: 10,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                <span>
+                  <span style={{ color: dotColor, marginRight: 5 }}>●</span>
+                  <strong>
+                    {z.min_price.toFixed(2)}–{z.max_price.toFixed(2)}
+                  </strong>
+                </span>
+                <span className="op-muted">
+                  {z.distance_pts >= 0 ? `+${z.distance_pts.toFixed(1)}` : z.distance_pts.toFixed(1)} ·{" "}
+                  {z.distance_sigma >= 0 ? `+${z.distance_sigma.toFixed(1)}σ` : `${z.distance_sigma.toFixed(1)}σ`}
+                </span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <span style={{ width: 32, height: 4, background: "#1e293b", borderRadius: 2, overflow: "hidden", display: "inline-block" }}>
+                    <span style={{ width: `${barPct}%`, height: "100%", background: z.score >= 6 ? "#f59e0b" : "#22c55e", display: "block" }} />
+                  </span>
+                  <span>{z.score.toFixed(1)}</span>
+                  <span className={`op-badge ${z.status === "testando" ? "warn" : z.status === "intacta" ? "ok" : ""}`}>
+                    {z.status}
+                  </span>
+                </span>
+              </div>
+              <div className="op-muted" style={{ fontSize: 9.5, marginTop: 2 }}>
+                {z.factors.join(" · ")}
+              </div>
+            </div>
+          );
+        })
       )}
     </div>
   );
@@ -62,7 +77,9 @@ export default function DayMapZones({ state, onFreeze }: Props) {
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">⋮⋮ Mapa do Dia · Zonas-Chave · {published_label} × AO VIVO</span>
+        <span className="op-drag-handle">
+          <span className="op-drag-dots">⋮⋮</span> Mapa do dia · {published_label} × AO VIVO
+        </span>
         <div className="op-toolbar-group">
           <button type="button" className="op-btn" onClick={onFreeze}>
             Congelar Agora
@@ -75,50 +92,48 @@ export default function DayMapZones({ state, onFreeze }: Props) {
       </div>
 
       {/* 8 Metrics */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6, marginBottom: 8, fontSize: 10, fontFamily: "JetBrains Mono" }}>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">Abertura</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, marginBottom: 8, fontSize: 10, fontFamily: "JetBrains Mono" }}>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>Abertura do dia</div>
           <div>{day_map.open.toFixed(2)}</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">EM 0.8σ</div>
-          <div>±{day_map.em_08.toFixed(1)} pts</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>EM (0.8σ)</div>
+          <div>±{day_map.em_08.toFixed(1)}</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">σ do dia</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>σ do dia</div>
           <div>{day_map.sigma_day.toFixed(1)} pts</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">Da abertura</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>Da abertura</div>
           <div className={day_map.from_open_pts >= 0 ? "op-pos" : "op-neg"}>
-            {day_map.from_open_pts >= 0 ? "+" : ""}{day_map.from_open_pts.toFixed(1)} ({day_map.from_open_pct.toFixed(2)}%)
+            {day_map.from_open_pts >= 0 ? "+" : ""}{day_map.from_open_pts.toFixed(1)}
           </div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">EM já coberto</div>
-          <div>{day_map.em_covered_pct.toFixed(1)}%</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>EM já coberto</div>
+          <div>{day_map.em_covered_pct.toFixed(0)}%</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">Straddle rest.</div>
-          <div>{day_map.straddle_remaining.toFixed(1)} pts</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>Straddle restante</div>
+          <div>±{day_map.straddle_remaining.toFixed(1)}</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">Overnight</div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>Overnight</div>
           <div>{day_map.overnight_low.toFixed(0)}–{day_map.overnight_high.toFixed(0)}</div>
         </div>
-        <div style={{ background: "#0d121b", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted">Flip pub → vivo</div>
-          <div>
-            {day_map.flip_pub?.toFixed(0) ?? "—"} → {day_map.flip_live?.toFixed(0) ?? "—"}
-          </div>
+        <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
+          <div className="op-muted" style={{ fontSize: 9 }}>Flip pub → vivo</div>
+          <div>{day_map.flip_pub?.toFixed(0) ?? "—"} → {day_map.flip_live?.toFixed(0) ?? "—"}</div>
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, flex: 1, overflowY: "auto" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 10, flex: 1, overflowY: "auto" }}>
         <div>
-          {renderZoneGroup("ACIMA", zones.ACIMA)}
-          {renderZoneGroup("NO PREÇO", zones.NO_PRECO)}
-          {renderZoneGroup("ABAIXO", zones.ABAIXO)}
+          {renderZoneGroup("ACIMA", zones.ACIMA, "#22c55e")}
+          {renderZoneGroup("NO PREÇO", zones.NO_PRECO, "#ef4444")}
+          {renderZoneGroup("ABAIXO", zones.ABAIXO, "#38bdf8")}
         </div>
         <div>
           <table className="op-table">

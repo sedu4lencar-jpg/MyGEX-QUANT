@@ -9,73 +9,85 @@ interface Props {
 const fmtNum = (v: number | null | undefined, d = 2) =>
   v == null ? "—" : v.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
 
-const fmtCompact = (v: number) => {
-  const abs = Math.abs(v);
-  if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
-  return v.toFixed(0);
-};
-
 export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
-  const { kpis } = state;
+  const { kpis, day_map } = state;
   const isPosGamma = kpis.regime === "+GAMMA";
   const roroCls =
     kpis.roro.regime === "Risk-on" ? "op-pos" : kpis.roro.regime === "Risk-off" ? "op-neg" : "op-warn";
   const leadCls = kpis.tech_leadership_pp >= 0 ? "op-pos" : "op-neg";
+  const leadDesc =
+    kpis.tech_leadership_pp >= 0.25
+      ? "Tech liderando o movimento"
+      : kpis.tech_leadership_pp <= -0.25
+      ? "Tech atrasada vs SPX"
+      : "Sem liderança clara · tech recuperando";
 
   return (
     <div className="op-kpi-ribbon">
       <div className="op-kpi-card">
         <div className="op-kpi-label">
-          <span>Preço / VWAP</span>
+          <span>
+            {state.ticker === "NDX" ? "NASDAQ 100" : state.ticker}{" "}
+            <span className="op-badge ok" style={{ marginLeft: 4 }}>
+              {state.stream.ws_connected ? "AO VIVO" : state.stream.mode.toUpperCase()}
+            </span>
+          </span>
           <button type="button" className="op-pill active" onClick={onToggleUnit}>
             {state.ticker === "NDX" ? unit : state.ticker}
           </button>
         </div>
-        <div className="op-kpi-value">{fmtNum(kpis.spot, 2)}</div>
+        <div className="op-kpi-value">
+          {fmtNum(kpis.spot, 2)}{" "}
+          <span style={{ fontSize: 11 }} className={day_map.from_open_pct >= 0 ? "op-pos" : "op-neg"}>
+            {day_map.from_open_pct >= 0 ? `+${day_map.from_open_pct.toFixed(2)}%` : `${day_map.from_open_pct.toFixed(2)}%`}
+          </span>
+        </div>
         <div className="op-kpi-sub">
           VWAP {fmtNum(kpis.vwap, 2)} ·{" "}
           <span className={kpis.spot >= kpis.vwap ? "op-pos" : "op-neg"}>
-            {kpis.spot >= kpis.vwap ? "▲" : "▼"} {fmtNum(kpis.spot - kpis.vwap, 2)}
+            {kpis.spot >= kpis.vwap ? "+" : ""}
+            {fmtNum(kpis.spot - kpis.vwap, 1)} pts
           </span>
         </div>
       </div>
 
       <div className="op-kpi-card">
         <div className="op-kpi-label">
-          <span>Regime Gamma</span>
+          <span>Regime de Gamma</span>
           <span className={`op-badge ${isPosGamma ? "ok" : "on"}`}>{kpis.regime}</span>
         </div>
-        <div className={`op-kpi-value ${isPosGamma ? "op-pos" : "op-neg"}`}>
-          ${fmtCompact(kpis.net_gex)}
+        <div className={`op-kpi-value ${isPosGamma ? "op-pos" : "op-neg"}`} style={{ fontSize: 15 }}>
+          {kpis.regime}
         </div>
         <div className="op-kpi-sub">
-          VEX ${fmtCompact(kpis.net_vex)} · CEX ${fmtCompact(kpis.net_cex)}
+          {isPosGamma
+            ? "Amortecedor: tende a segurar e fazer range"
+            : "Acelerador: tende a amplificar movimentos"}
         </div>
       </div>
 
       <div className="op-kpi-card">
         <div className="op-kpi-label">
           <span>Distância ao Flip</span>
-          <span className="op-muted">ao vivo vs pub.</span>
         </div>
         <div className={`op-kpi-value ${(kpis.flip_dist_live ?? 0) >= 0 ? "op-pos" : "op-neg"}`}>
-          {kpis.flip_dist_live != null ? `${kpis.flip_dist_live >= 0 ? "+" : ""}${fmtNum(kpis.flip_dist_live, 1)} pts` : "—"}
+          {kpis.flip_dist_live != null
+            ? `${kpis.flip_dist_live >= 0 ? "+" : ""}${fmtNum(kpis.flip_dist_live, 1)} pts`
+            : "—"}
         </div>
         <div className="op-kpi-sub">
-          Pub.: {kpis.flip_dist_pub != null ? `${kpis.flip_dist_pub >= 0 ? "+" : ""}${fmtNum(kpis.flip_dist_pub, 1)} pts` : "—"}
+          ao vivo {fmtNum(kpis.flip_live, 2)} · pub. {fmtNum(kpis.flip_pub, 2)}
         </div>
       </div>
 
       <div className="op-kpi-card">
         <div className="op-kpi-label">
           <span>Viés Macro</span>
-          <span className="op-muted">1m / 5m / 15m</span>
         </div>
-        <div className={`op-kpi-value ${roroCls}`}>{kpis.macro_bias.m15}</div>
-        <div className="op-kpi-sub">
-          1m: {kpis.macro_bias.m1} · 5m: {kpis.macro_bias.m5}
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, fontFamily: "JetBrains Mono" }}>
+          <div><span className="op-muted">1m:</span> <span className={roroCls}>{kpis.macro_bias.m1}</span></div>
+          <div><span className="op-muted">5m:</span> <span className={roroCls}>{kpis.macro_bias.m5}</span></div>
+          <div><span className="op-muted">15m:</span> <span className={roroCls}>{kpis.macro_bias.m15}</span></div>
         </div>
       </div>
 
@@ -87,7 +99,8 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
           </span>
         </div>
         <div className={`op-kpi-value ${roroCls}`}>
-          {kpis.roro.score >= 0 ? `+${kpis.roro.score}` : kpis.roro.score} / 10
+          {kpis.roro.score >= 0 ? `+${kpis.roro.score}` : kpis.roro.score}{" "}
+          <span style={{ fontSize: 12 }} className="op-muted">{kpis.roro.regime}</span>
         </div>
         <div className="op-kpi-sub">
           Compósito β: {state.synthetic_macro?.synthetic_composite_z ?? 0}σ
@@ -100,13 +113,12 @@ export default function KpiRibbon({ state, unit, onToggleUnit }: Props) {
           <span className="op-muted">NDX − SPX</span>
         </div>
         <div className={`op-kpi-value ${leadCls}`}>
-          {kpis.tech_leadership_pp >= 0 ? `+${kpis.tech_leadership_pp.toFixed(2)}` : kpis.tech_leadership_pp.toFixed(2)} p.p.
+          {kpis.tech_leadership_pp >= 0
+            ? `+${kpis.tech_leadership_pp.toFixed(2)}`
+            : kpis.tech_leadership_pp.toFixed(2)}{" "}
+          p.p.
         </div>
-        <div className="op-kpi-sub">
-          {state.secondary_conversion
-            ? `${state.secondary_conversion.label}: ${fmtNum(state.secondary_conversion.equiv_price, 2)}`
-            : `Stream: ${state.stream.mode.toUpperCase()}`}
-        </div>
+        <div className="op-kpi-sub">{leadDesc}</div>
       </div>
     </div>
   );
