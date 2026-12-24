@@ -13,6 +13,8 @@ import FolegoPanel from "../components/dashboard/FolegoPanel";
 import LevelRuler from "../components/dashboard/LevelRuler";
 import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
+import GexByExpiryMatrix from "../components/dashboard/GexByExpiryMatrix";
+import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
@@ -176,6 +178,10 @@ export default function PainelOperacional({
               <DashboardFooter state={state} />
             </div>
           </ResponsiveGridLayout>
+          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
+            <GexByExpiryMatrix state={state} />
+            <OptionsBeyondGex state={state} />
+          </div>
           </>
         )}
       </div>

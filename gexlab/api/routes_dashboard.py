@@ -356,6 +356,152 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     else:
         ratio_nq = round((display_spot if tk == "NDX" else ndx_spot) / qqq_spot, 4) if qqq_spot > 0 else 41.0
 
+    # Sessions (Ásia 20h-04h, Pré-mercado 04h-11h30, Pregão NY 11h30-18h BRT)
+    sess_defs = [
+        ("Ásia", "20h-04h", lambda h, m: h >= 20 or h < 4),
+        ("Pré-mercado", "04h-11h30", lambda h, m: (4 <= h < 11) or (h == 11 and m < 30)),
+        ("Pregão NY", "11h30-18h", lambda h, m: (h == 11 and m >= 30) or (12 <= h < 18)),
+    ]
+    sessions_out = []
+    recent_bars = bars[-1440:]
+    for sname, shours, pred in sess_defs:
+        sbars = []
+        for b in recent_bars:
+            dt_brt = datetime.fromtimestamp(b["time"], tz=BRT)
+            if pred(dt_brt.hour, dt_brt.minute):
+                sbars.append(b)
+        if sbars:
+            shi = round(max(b["h"] for b in sbars) + basis, 2)
+            slo = round(min(b["l"] for b in sbars) + basis, 2)
+            srng = round(shi - slo, 2)
+            sstatus = "dentro" if slo <= display_spot <= shi else ("acima" if display_spot > shi else "abaixo")
+        else:
+            shi = slo = srng = 0.0
+            sstatus = "—"
+        sessions_out.append({
+            "name": sname,
+            "hours": shours,
+            "high": shi,
+            "low": slo,
+            "range": srng,
+            "status": sstatus,
+        })
+
+    # GEX by expiry matrix (Strikes +-2.5% x up to 6 nearest DTEs)
+    dtes_avail = sorted({r.dte for r in recs})[:6]
+    lo_25, hi_25 = spot * 0.975, spot * 1.025
+    strikes_25 = sorted({r.strike for r in recs if lo_25 <= r.strike <= hi_25})
+    if len(strikes_25) > 22:
+        # keep 22 closest to spot, sorted descending
+        strikes_25 = sorted(sorted(strikes_25, key=lambda k: abs(k - spot))[:22], reverse=True)
+    else:
+        strikes_25 = sorted(strikes_25, reverse=True)
+
+    dte_maps: dict[int, dict[float, float]] = {}
+    for d in dtes_avail:
+        sub = [r for r in recs if r.dte == d]
+        if sub:
+            Kd, Td, sigd, oid, vold, icd = _to_arrays(sub)
+            expd = compute_exposures(spot, Kd, Td, sigd, oid, icd, q=q_yield, volume=vold, alpha_vol=alpha_vol)
+            dte_maps[d] = {round(float(k), 4): float(ng) for k, ng in zip(expd.strikes, expd.net_gex)}
+        else:
+            dte_maps[d] = {}
+
+    vol_near_map: dict[float, float] = {}
+    if dtes_avail:
+        d0 = dtes_avail[0]
+        for r in recs:
+            if r.dte == d0:
+                kr = round(r.strike, 4)
+                vol_near_map[kr] = vol_near_map.get(kr, 0.0) + r.volume
+
+    matrix_rows = []
+    for k in strikes_25:
+        kr = round(k, 4)
+        cells = {str(d): round(dte_maps[d].get(kr, 0.0), 2) for d in dtes_avail}
+        tot = round(sum(cells.values()), 2)
+        matrix_rows.append({
+            "strike": round(k + basis, 2),
+            "vol_0dte": int(vol_near_map.get(kr, 0.0)),
+            "cells": cells,
+            "total": tot,
+        })
+
+    # Beyond GEX: Skew, Term, PCR, Surface by expiry, Exposures by strike, Flow of day
+    calls_0 = [r for r in recs_0 if r.is_call]
+    puts_0 = [r for r in recs_0 if not r.is_call]
+    c_25 = min(calls_0, key=lambda r: abs(r.strike - spot * 1.03), default=None)
+    p_25 = min(puts_0, key=lambda r: abs(r.strike - spot * 0.97), default=None)
+    skew_25 = round(((p_25.iv if p_25 else iv_atm) - (c_25.iv if c_25 else iv_atm)) * 100.0, 2)
+
+    all_call_oi = sum(r.oi for r in recs if r.is_call)
+    all_put_oi = sum(r.oi for r in recs if not r.is_call)
+    all_call_vol = sum(r.volume for r in recs if r.is_call)
+    all_put_vol = sum(r.volume for r in recs if not r.is_call)
+    pcr_oi = round(all_put_oi / max(all_call_oi, 1.0), 2)
+    pcr_vol = round(all_put_vol / max(all_call_vol, 1.0), 2)
+
+    surface_rows = []
+    by_exp: dict[tuple, list] = {}
+    for r in recs:
+        by_exp.setdefault((r.expiry, r.dte), []).append(r)
+    for (exp_dt, dte_v), er in sorted(by_exp.items(), key=lambda x: x[0][1])[:8]:
+        ec = [r for r in er if r.is_call]
+        ep = [r for r in er if not r.is_call]
+        ac = min(ec, key=lambda r: abs(r.strike - spot), default=None)
+        ap = min(ep, key=lambda r: abs(r.strike - spot), default=None)
+        e_iv = 0.5 * ((ac.iv if ac else iv_atm) + (ap.iv if ap else iv_atm))
+        ec25 = min(ec, key=lambda r: abs(r.strike - spot * 1.03), default=None)
+        ep25 = min(ep, key=lambda r: abs(r.strike - spot * 0.97), default=None)
+        e_skew = round(((ep25.iv if ep25 else e_iv) - (ec25.iv if ec25 else e_iv)) * 100.0, 1)
+        e_em = round(spot * e_iv * math.sqrt(max(dte_v, 1) / 252.0), 1)
+        coi = sum(r.oi for r in ec)
+        poi = sum(r.oi for r in ep)
+        cvol = sum(r.volume for r in ec)
+        pvol = sum(r.volume for r in ep)
+        surface_rows.append({
+            "expiry": exp_dt.strftime("%d/%m"),
+            "dte": dte_v,
+            "iv_atm_pct": round(e_iv * 100.0, 1),
+            "skew_25d": e_skew,
+            "em_pts": e_em,
+            "pcr_oi": round(poi / max(coi, 1.0), 2),
+            "pcr_vol": round(pvol / max(cvol, 1.0), 2),
+        })
+    term_ratio = round(surface_rows[-1]["iv_atm_pct"] / max(surface_rows[0]["iv_atm_pct"], 0.1), 2) if len(surface_rows) >= 2 else 1.0
+
+    exp_by_price = [
+        {"strike": g["strike"], "gex": g["net_gex"], "vanna": g["net_vex"], "charm": g["net_cex"]}
+        for g in sorted(gex_by_strike, key=lambda x: x["strike"], reverse=True)
+        if abs(g["strike"] - display_spot) <= display_spot * 0.025
+    ][:18]
+
+    flow_sorted = sorted(
+        recs,
+        key=lambda r: r.volume * max(r.last, 0.5 * (r.bid + r.ask), 0.01) * 100.0,
+        reverse=True,
+    )[:12]
+    flow_rows = []
+    for r in flow_sorted:
+        px_opt = max(r.last, 0.5 * (r.bid + r.ask), 0.01)
+        prem = r.volume * px_opt * 100.0
+        flow_rows.append({
+            "contract": f"{tk} {'CALL' if r.is_call else 'PUT'}",
+            "strike": round(r.strike + basis, 2),
+            "dte": r.dte,
+            "volume": int(r.volume),
+            "oi": int(r.oi),
+            "vol_oi": round(r.volume / max(r.oi, 1.0), 1),
+            "premium": round(prem, 0),
+            "iv_pct": round(r.iv * 100.0, 1),
+        })
+
+    macro_readings = [
+        {"horizon": "1M", "regime": roro_1m["regime"], "summary": "Juros e VIX no curtíssimo prazo"},
+        {"horizon": "5M", "regime": roro_5m["regime"], "summary": "Fluxo DXY e T-Notes em 5m"},
+        {"horizon": "15M", "regime": roro["regime"], "summary": "Direção combinada DXY, US10Y e VIX"},
+    ]
+
     return {
         "timestamp": now_utc.isoformat(),
         "ticker": tk,
@@ -419,8 +565,29 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "published_label": pub_snap.get("frozen_label", "OFICIAL (11:25)"),
         "breadth": breadth,
         "macro_direction": macro_direction,
+        "macro_readings": macro_readings,
         "synthetic_macro": synthetic_macro,
         "gex_by_strike": gex_by_strike,
+        "sessions": sessions_out,
+        "gex_by_expiry_matrix": {
+            "dtes": dtes_avail,
+            "rows": matrix_rows,
+        },
+        "beyond_gex": {
+            "kpis": {
+                "iv_atm_pct": round(iv_atm * 100.0, 1),
+                "skew_25d": skew_25,
+                "term_ratio": term_ratio,
+                "pcr_oi": pcr_oi,
+                "pcr_vol": pcr_vol,
+                "net_dex": round(exp14.total_net_dex, 2),
+                "net_vex": round(exp14.total_net_vex, 2),
+                "net_cex": round(exp14.total_net_cex, 2),
+            },
+            "surface_by_expiry": surface_rows,
+            "exposures_by_price": exp_by_price,
+            "flow_of_day": flow_rows,
+        },
         "candles_m1": chart_bars,
         "secondary_conversion": secondary_conv,
     }

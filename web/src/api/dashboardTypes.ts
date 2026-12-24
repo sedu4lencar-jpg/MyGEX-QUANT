@@ -146,6 +146,65 @@ export interface DashboardState {
     net_vex?: number;
     delta_vol: number;
   }>;
+  sessions?: Array<{
+    name: string;
+    hours: string;
+    high: number;
+    low: number;
+    range: number;
+    status: string;
+  }>;
+  macro_readings?: Array<{
+    horizon: string;
+    regime: string;
+    summary: string;
+  }>;
+  gex_by_expiry_matrix?: {
+    dtes: number[];
+    rows: Array<{
+      strike: number;
+      vol_0dte: number;
+      cells: Record<string, number>;
+      total: number;
+    }>;
+  };
+  beyond_gex?: {
+    kpis: {
+      iv_atm_pct: number;
+      skew_25d: number;
+      term_ratio: number;
+      pcr_oi: number;
+      pcr_vol: number;
+      net_dex: number;
+      net_vex: number;
+      net_cex: number;
+    };
+    surface_by_expiry: Array<{
+      expiry: string;
+      dte: number;
+      iv_atm_pct: number;
+      skew_25d: number;
+      em_pts: number;
+      pcr_oi: number;
+      pcr_vol: number;
+    }>;
+    exposures_by_price: Array<{
+      strike: number;
+      gex: number;
+      vanna: number;
+      charm: number;
+    }>;
+    flow_of_day: Array<{
+      contract: string;
+      strike: number;
+      dte: number;
+      volume: number;
+      oi: number;
+      vol_oi: number;
+      premium: number;
+      iv_pct: number;
+    }>;
+  };
   candles_m1: Array<{
     time: number;
     open: number;
