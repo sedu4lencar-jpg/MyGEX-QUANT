@@ -1,3 +1,4 @@
+import { useMemo, useRef, useState } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
@@ -13,15 +14,31 @@ const fmtCompact = (v: number) => {
 };
 
 export default function DashboardFooter({ state }: Props) {
-  const bars = state.gex_by_strike;
-  const maxAbs = Math.max(...bars.map((b) => Math.abs(b.net_gex)), 1);
+  const [rangePct, setRangePct] = useState<2 | 5>(5);
+  const [panShift, setPanShift] = useState<number>(0);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const dragXRef = useRef<number | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+
   const spot = state.kpis.spot;
   const flip = state.levels.gamma_flip;
   const sessions = state.sessions ?? [];
   const readings = state.macro_readings ?? [];
 
+  const bars = useMemo(() => {
+    const all = state.gex_by_strike;
+    const band = spot * (rangePct / 100);
+    const filtered = all.filter((b) => Math.abs(b.strike - spot) <= band);
+    const src = filtered.length >= 4 ? filtered : all;
+    if (rangePct === 5 && panShift === 0) return src;
+    const win = Math.max(8, src.length);
+    const start = Math.max(0, Math.min(all.length - win, Math.floor((all.length - win) / 2) + panShift));
+    return rangePct === 2 ? src : all.slice(start, start + win);
+  }, [state.gex_by_strike, spot, rangePct, panShift]);
+
+  const maxAbs = Math.max(...bars.map((b) => Math.abs(b.net_gex)), 1);
   const svgW = 540;
-  const svgH = 148;
+  const svgH = 156;
   const midY = svgH / 2;
   const barW = bars.length ? Math.max(3, (svgW - 16) / bars.length - 1.5) : 6;
   const findNearestIdx = (px: number | null) => {
@@ -40,6 +57,7 @@ export default function DashboardFooter({ state }: Props) {
   const spotIdx = findNearestIdx(spot);
   const flipIdx = findNearestIdx(flip);
   const xOfIdx = (i: number) => 8 + (i + 0.5) * ((svgW - 16) / Math.max(bars.length, 1));
+  const hovered = hoverIdx != null && bars[hoverIdx] ? bars[hoverIdx] : null;
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
@@ -50,19 +68,61 @@ export default function DashboardFooter({ state }: Props) {
             <span className="op-drag-handle">
               <span className="op-drag-dots">⋮⋮</span> GEX por strike{" "}
               <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>
-                ±5% do preço
+                ±{rangePct}% · {hovered ? `${hovered.strike.toFixed(0)}: ${fmtCompact(hovered.net_gex)}` : "passe o mouse"}
               </span>
             </span>
-            <span style={{ fontSize: 10 }} className="op-muted">
-              <span style={{ color: "#3b82f6" }}>■ +GEX</span> · <span style={{ color: "#f59e0b" }}>■ -GEX</span>
-            </span>
+            <div className="op-toolbar-group">
+              <button type="button" className={`op-pill ${rangePct === 2 ? "active" : ""}`} onClick={() => { setRangePct(2); setPanShift(0); }}>±2%</button>
+              <button type="button" className={`op-pill ${rangePct === 5 ? "active" : ""}`} onClick={() => { setRangePct(5); setPanShift(0); }}>±5%</button>
+              <button type="button" className="op-pill" title="Rolar esquerda" onClick={() => setPanShift((p) => p - 3)}>◀</button>
+              <button type="button" className="op-pill" title="Rolar direita" onClick={() => setPanShift((p) => p + 3)}>▶</button>
+              <span style={{ fontSize: 10, marginLeft: 4 }} className="op-muted">
+                <span style={{ color: "#3b82f6" }}>■ +GEX</span> · <span style={{ color: "#f59e0b" }}>■ -GEX</span>
+              </span>
+            </div>
           </div>
-          <svg viewBox={`0 0 ${svgW} ${svgH}`} style={{ width: "100%", height: 148 }}>
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            style={{ width: "100%", height: 156, cursor: "crosshair", userSelect: "none" }}
+            onWheel={(e) => {
+              if (e.ctrlKey || e.shiftKey) {
+                e.preventDefault();
+                setRangePct(e.deltaY < 0 ? 2 : 5);
+              }
+            }}
+            onMouseDown={(e) => {
+              dragXRef.current = e.clientX;
+            }}
+            onMouseUp={() => {
+              dragXRef.current = null;
+            }}
+            onMouseLeave={() => {
+              dragXRef.current = null;
+              setHoverIdx(null);
+            }}
+            onMouseMove={(e) => {
+              const rect = svgRef.current?.getBoundingClientRect();
+              if (!rect || !bars.length) return;
+              if (dragXRef.current != null) {
+                const dx = e.clientX - dragXRef.current;
+                if (Math.abs(dx) > 12) {
+                  setPanShift((p) => p + (dx > 0 ? -1 : 1));
+                  dragXRef.current = e.clientX;
+                }
+                return;
+              }
+              const relX = ((e.clientX - rect.left) / rect.width) * svgW;
+              const idx = Math.round(((relX - 8) / (svgW - 16)) * (bars.length - 1));
+              setHoverIdx(Math.max(0, Math.min(bars.length - 1, idx)));
+            }}
+          >
             <line x1="8" y1={midY} x2={svgW - 8} y2={midY} stroke="#1f2937" strokeWidth="1" />
             {bars.map((b, i) => {
               const x = 8 + i * ((svgW - 16) / Math.max(bars.length, 1));
               const h = Math.max(2, (Math.abs(b.net_gex) / maxAbs) * (midY - 18));
               const pos = b.net_gex >= 0;
+              const isHov = hoverIdx === i;
               return (
                 <rect
                   key={b.strike}
@@ -70,11 +130,10 @@ export default function DashboardFooter({ state }: Props) {
                   y={pos ? midY - h : midY}
                   width={barW}
                   height={h}
-                  fill={pos ? "#3b82f6" : "#f59e0b"}
+                  fill={isHov ? "#60a5fa" : pos ? "#3b82f6" : "#f59e0b"}
+                  opacity={hoverIdx != null && !isHov ? 0.55 : 1}
                   rx="1"
-                >
-                  <title>{`${b.strike.toFixed(0)}: ${fmtCompact(b.net_gex)}`}</title>
-                </rect>
+                />
               );
             })}
             {flipIdx >= 0 && (
@@ -89,6 +148,15 @@ export default function DashboardFooter({ state }: Props) {
                 <text x={xOfIdx(spotIdx) + 3} y="12" textAnchor="start" fill="#e2e8f0" fontSize="8.5" fontFamily="JetBrains Mono">preço</text>
               </g>
             )}
+            {hoverIdx != null && hovered && (
+              <g>
+                <line x1={xOfIdx(hoverIdx)} y1="14" x2={xOfIdx(hoverIdx)} y2={svgH - 14} stroke="#38bdf8" strokeDasharray="2,2" strokeWidth="0.9" />
+                <rect x={Math.min(svgW - 132, Math.max(8, xOfIdx(hoverIdx) - 62))} y="16" width="124" height="15" rx="3" fill="#0f172a" stroke="#38bdf8" strokeWidth="0.7" />
+                <text x={Math.min(svgW - 70, Math.max(70, xOfIdx(hoverIdx)))} y="26.5" textAnchor="middle" fill="#f8fafc" fontSize="8" fontFamily="JetBrains Mono">
+                  {`${hovered.strike.toFixed(0)} · GEX ${fmtCompact(hovered.net_gex)}`}
+                </text>
+              </g>
+            )}
             {bars.length > 0 && (
               <>
                 <text x="10" y={svgH - 2} fill="#64748b" fontSize="8.5" fontFamily="JetBrains Mono">{bars[0].strike.toFixed(0)}</text>
@@ -99,7 +167,7 @@ export default function DashboardFooter({ state }: Props) {
           </svg>
         </div>
 
-        <div className="op-card">
+        <div className="op-card" style={{ overflow: "auto" }}>
           <div className="op-card-header">
             <span className="op-drag-handle">
               <span className="op-drag-dots">⋮⋮</span> Sessões{" "}
@@ -108,35 +176,37 @@ export default function DashboardFooter({ state }: Props) {
               </span>
             </span>
           </div>
-          <table className="op-table">
-            <thead>
-              <tr>
-                <th>Sessão</th>
-                <th>Horário</th>
-                <th>Máx</th>
-                <th>Mín</th>
-                <th>Range</th>
-                <th>Preço</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sessions.map((s) => (
-                <tr key={s.name}>
-                  <td>{s.name}</td>
-                  <td className="op-muted">{s.hours}</td>
-                  <td>{s.high ? s.high.toFixed(2) : "—"}</td>
-                  <td>{s.low ? s.low.toFixed(2) : "—"}</td>
-                  <td>{s.range ? s.range.toFixed(2) : "—"}</td>
-                  <td style={{ color: s.status === "dentro" ? "#38bdf8" : s.status === "acima" ? "#22c55e" : "#ef4444" }}>{s.status}</td>
+          <div style={{ overflowX: "auto" }}>
+            <table className="op-table">
+              <thead>
+                <tr>
+                  <th>Sessão</th>
+                  <th>Horário</th>
+                  <th>Máx</th>
+                  <th>Mín</th>
+                  <th>Range</th>
+                  <th>Preço</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {sessions.map((s) => (
+                  <tr key={s.name}>
+                    <td>{s.name}</td>
+                    <td className="op-muted">{s.hours}</td>
+                    <td>{s.high ? s.high.toFixed(2) : "—"}</td>
+                    <td>{s.low ? s.low.toFixed(2) : "—"}</td>
+                    <td>{s.range ? s.range.toFixed(2) : "—"}</td>
+                    <td style={{ color: s.status === "dentro" ? "#38bdf8" : s.status === "acima" ? "#22c55e" : "#ef4444" }}>{s.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
       {/* Right column: Direção macro + Leitura 1M/5M/15M */}
-      <div className="op-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 10 }}>
+      <div className="op-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", gap: 10, overflow: "auto" }}>
         <div>
           <div className="op-card-header">
             <span className="op-drag-handle">
@@ -147,30 +217,32 @@ export default function DashboardFooter({ state }: Props) {
             </span>
             <span className="op-badge ok">AO VIVO</span>
           </div>
-          <table className="op-table">
-            <thead>
-              <tr>
-                <th>Ativo</th>
-                <th>Último</th>
-                <th>1M</th>
-                <th>5M</th>
-                <th>15M</th>
-                <th>D1</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.macro_direction.map((m) => (
-                <tr key={m.asset}>
-                  <td>{m.asset}</td>
-                  <td>{m.last.toFixed(2)}</td>
-                  <td className={m.m1_pct >= 0 ? "op-pos" : "op-neg"}>{m.m1_pct.toFixed(2)}%</td>
-                  <td className={m.m5_pct >= 0 ? "op-pos" : "op-neg"}>{m.m5_pct.toFixed(2)}%</td>
-                  <td className={m.m15_pct >= 0 ? "op-pos" : "op-neg"}>{m.m15_pct.toFixed(2)}%</td>
-                  <td className={m.d1_pct >= 0 ? "op-pos" : "op-neg"}>{m.d1_pct.toFixed(2)}%</td>
+          <div style={{ overflowX: "auto" }}>
+            <table className="op-table">
+              <thead>
+                <tr>
+                  <th>Ativo</th>
+                  <th>Último</th>
+                  <th>1M</th>
+                  <th>5M</th>
+                  <th>15M</th>
+                  <th>D1</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {state.macro_direction.map((m) => (
+                  <tr key={m.asset}>
+                    <td>{m.asset}</td>
+                    <td>{m.last.toFixed(2)}</td>
+                    <td className={m.m1_pct >= 0 ? "op-pos" : "op-neg"}>{m.m1_pct.toFixed(2)}%</td>
+                    <td className={m.m5_pct >= 0 ? "op-pos" : "op-neg"}>{m.m5_pct.toFixed(2)}%</td>
+                    <td className={m.m15_pct >= 0 ? "op-pos" : "op-neg"}>{m.m15_pct.toFixed(2)}%</td>
+                    <td className={m.d1_pct >= 0 ? "op-pos" : "op-neg"}>{m.d1_pct.toFixed(2)}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
 
         {readings.length > 0 && (

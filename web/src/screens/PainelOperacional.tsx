@@ -18,17 +18,17 @@ import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v4";
+const LAYOUT_KEY = "gexlab.painel.layout.v5";
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
-  { i: "sparklines", x: 0, y: 0, w: 12, h: 4, minH: 3 },
-  { i: "risk_sectors", x: 0, y: 4, w: 12, h: 7, minH: 6 },
-  { i: "main_chart", x: 0, y: 11, w: 8, h: 12, minH: 9 },
-  { i: "heatmap", x: 8, y: 11, w: 4, h: 12, minH: 9 },
-  { i: "folego", x: 0, y: 23, w: 12, h: 5, minH: 4 },
-  { i: "ruler", x: 0, y: 28, w: 4, h: 8, minH: 6 },
-  { i: "day_map", x: 4, y: 28, w: 8, h: 8, minH: 6 },
-  { i: "footer", x: 0, y: 36, w: 12, h: 7, minH: 6 },
+  { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minH: 4 },
+  { i: "risk_sectors", x: 0, y: 5, w: 12, h: 8, minH: 6 },
+  { i: "main_chart", x: 0, y: 13, w: 8, h: 13, minH: 9 },
+  { i: "heatmap", x: 8, y: 13, w: 4, h: 13, minH: 9 },
+  { i: "folego", x: 0, y: 26, w: 12, h: 6, minH: 4 },
+  { i: "ruler", x: 0, y: 32, w: 4, h: 9, minH: 6 },
+  { i: "day_map", x: 4, y: 32, w: 8, h: 9, minH: 6 },
+  { i: "footer", x: 0, y: 41, w: 12, h: 11, minH: 9 },
 ];
 
 function readLayout(): Layout {
@@ -55,6 +55,7 @@ export default function PainelOperacional({
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
   const [customizing, setCustomizing] = useState(false);
+  const [zoomedPanel, setZoomedPanel] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(readLayout);
   const { width, containerRef } = useContainerWidth();
 
@@ -79,9 +80,66 @@ export default function PainelOperacional({
 
   useEffect(() => {
     loadAll();
-    const id = window.setInterval(loadAll, sparkLive ? 3000 : 10000);
-    return () => window.clearInterval(id);
-  }, [loadAll, sparkLive]);
+    const id = window.setInterval(() => {
+      void api.dashboardSparklines(sparkWin).then(setSparklines).catch(() => {});
+      void api.dashboardFolego(ticker).then(setFolego).catch(() => {});
+    }, sparkLive ? 2000 : 8000);
+
+    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const wsUrl = `${proto}//${window.location.host}/ws/dashboard?ticker=${encodeURIComponent(ticker)}&unit=${encodeURIComponent(unit)}`;
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+
+    const connectWs = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onmessage = (ev) => {
+          try {
+            const nextState = JSON.parse(ev.data) as DashboardState;
+            setState(nextState);
+          } catch {
+            /* ignore malformed frame */
+          }
+        };
+        ws.onclose = () => {
+          if (!closed) {
+            reconnectTimer = window.setTimeout(connectWs, 1500);
+          }
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch {
+        reconnectTimer = window.setTimeout(connectWs, 2500);
+      }
+    };
+    connectWs();
+
+    const fallbackPoll = window.setInterval(() => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        void loadAll();
+      }
+    }, 3000);
+
+    return () => {
+      closed = true;
+      window.clearInterval(id);
+      window.clearInterval(fallbackPoll);
+      if (reconnectTimer != null) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
+  }, [loadAll, sparkLive, ticker, unit, sparkWin]);
+
+  useEffect(() => {
+    if (!zoomedPanel) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setZoomedPanel(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [zoomedPanel]);
 
   const handleLayoutChange = (next: Layout) => {
     setLayout(next);
@@ -91,6 +149,55 @@ export default function PainelOperacional({
       /* ignore */
     }
   };
+
+  const renderPanelContent = (key: string) => {
+    if (!state) return null;
+    switch (key) {
+      case "sparklines":
+        return (
+          <MacroSparklines
+            data={sparklines}
+            windowVal={sparkWin}
+            liveMode={sparkLive}
+            onChangeWindow={(w, live) => {
+              setSparkWin(w);
+              setSparkLive(live);
+            }}
+          />
+        );
+      case "risk_sectors":
+        return <RiskSectorsMegacaps state={state} />;
+      case "main_chart":
+        return <NasdaqMainChart state={state} />;
+      case "heatmap":
+        return <NasdaqHeatmap state={state} />;
+      case "folego":
+        return <FolegoPanel data={folego} />;
+      case "ruler":
+        return <LevelRuler state={state} />;
+      case "day_map":
+        return <DayMapZones state={state} />;
+      case "footer":
+        return <DashboardFooter state={state} />;
+      case "expiry_matrix":
+        return <GexByExpiryMatrix state={state} />;
+      case "beyond_gex":
+        return <OptionsBeyondGex state={state} />;
+      default:
+        return null;
+    }
+  };
+
+  const zoomBtn = (key: string) => (
+    <button
+      type="button"
+      className="op-zoom-btn"
+      title="Expandir painel (zoom)"
+      onClick={() => setZoomedPanel(key)}
+    >
+      ⤢
+    </button>
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -138,53 +245,79 @@ export default function PainelOperacional({
             resizeConfig={{ enabled: customizing }}
             onLayoutChange={(cur: Layout) => handleLayoutChange(cur)}
           >
-            <div key="sparklines">
-              <MacroSparklines
-                data={sparklines}
-                windowVal={sparkWin}
-                liveMode={sparkLive}
-                onChangeWindow={(w, live) => {
-                  setSparkWin(w);
-                  setSparkLive(live);
-                }}
-              />
+            <div key="sparklines" className="op-panel-wrap">
+              {zoomBtn("sparklines")}
+              {renderPanelContent("sparklines")}
             </div>
 
-            <div key="risk_sectors">
-              <RiskSectorsMegacaps state={state} />
+            <div key="risk_sectors" className="op-panel-wrap">
+              {zoomBtn("risk_sectors")}
+              {renderPanelContent("risk_sectors")}
             </div>
 
-            <div key="main_chart">
-              <NasdaqMainChart state={state} />
+            <div key="main_chart" className="op-panel-wrap">
+              {zoomBtn("main_chart")}
+              {renderPanelContent("main_chart")}
             </div>
 
-            <div key="heatmap">
-              <NasdaqHeatmap state={state} />
+            <div key="heatmap" className="op-panel-wrap">
+              {zoomBtn("heatmap")}
+              {renderPanelContent("heatmap")}
             </div>
 
-            <div key="folego">
-              <FolegoPanel data={folego} />
+            <div key="folego" className="op-panel-wrap">
+              {zoomBtn("folego")}
+              {renderPanelContent("folego")}
             </div>
 
-            <div key="ruler">
-              <LevelRuler state={state} />
+            <div key="ruler" className="op-panel-wrap">
+              {zoomBtn("ruler")}
+              {renderPanelContent("ruler")}
             </div>
 
-            <div key="day_map">
-              <DayMapZones state={state} />
+            <div key="day_map" className="op-panel-wrap">
+              {zoomBtn("day_map")}
+              {renderPanelContent("day_map")}
             </div>
 
-            <div key="footer">
-              <DashboardFooter state={state} />
+            <div key="footer" className="op-panel-wrap">
+              {zoomBtn("footer")}
+              {renderPanelContent("footer")}
             </div>
           </ResponsiveGridLayout>
           <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
-            <GexByExpiryMatrix state={state} />
-            <OptionsBeyondGex state={state} />
+            <div className="op-panel-wrap">
+              {zoomBtn("expiry_matrix")}
+              <GexByExpiryMatrix state={state} />
+            </div>
+            <div className="op-panel-wrap">
+              {zoomBtn("beyond_gex")}
+              <OptionsBeyondGex state={state} />
+            </div>
           </div>
           </>
         )}
       </div>
+
+      {zoomedPanel && (
+        <div
+          className="op-zoom-modal"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setZoomedPanel(null);
+          }}
+        >
+          <div className="op-zoom-modal-inner">
+            <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+              <button type="button" className="op-btn primary" onClick={() => setZoomedPanel(null)}>
+                ✕ Fechar zoom
+              </button>
+            </div>
+            <div style={{ flex: 1, overflow: "auto", minHeight: 0 }}>
+              {renderPanelContent(zoomedPanel)}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -712,10 +712,27 @@ async def dashboard_ws(websocket: WebSocket):
     await websocket.accept()
     ticker = websocket.query_params.get("ticker", "NDX")
     unit = websocket.query_params.get("unit", "NDX")
+    positions = websocket.query_params.get("positions", "oi")
+    last_sig: tuple | None = None
+    last_sent_at = 0.0
     try:
         while True:
-            payload = _build_dashboard_state(ticker=ticker, unit=unit)
-            await websocket.send_text(json.dumps(payload))
-            await asyncio.sleep(2.5)
+            st = WORKER.state
+            tk = ticker.upper()
+            with st._lock:
+                cur_sig = (
+                    st.spots.get(tk),
+                    st.status.last_ws_msg_ts,
+                    st.status.last_rest_poll_ts,
+                    len(st.candles_m1.get(tk, [])),
+                    st.candles_m1.get(tk, [{}])[-1].get("c") if st.candles_m1.get(tk) else None,
+                )
+            now_m = asyncio.get_running_loop().time()
+            if cur_sig != last_sig or (now_m - last_sent_at) >= 2.0:
+                payload = _build_dashboard_state(ticker=ticker, unit=unit, positions=positions)
+                await websocket.send_text(json.dumps(payload))
+                last_sig = cur_sig
+                last_sent_at = now_m
+            await asyncio.sleep(0.4)
     except WebSocketDisconnect:
         return

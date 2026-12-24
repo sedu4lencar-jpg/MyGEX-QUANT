@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
@@ -14,16 +15,19 @@ function tileBg(chg: number): string {
 }
 
 export default function NasdaqHeatmap({ state }: Props) {
+  const [hovered, setHovered] = useState<{ ticker: string; sector: string; weight: number; change_pct: number } | null>(null);
   const items = state.breadth.heatmap;
   const bySec = (name: string) => items.filter((i) => i.sector === name);
   const secRet = (name: string) => state.breadth.sectors.find((s) => s.sector === name)?.day_pct ?? 0;
 
-  const renderTile = (t: { ticker: string; change_pct: number }, big = false) => (
+  const renderTile = (t: { ticker: string; sector: string; weight: number; change_pct: number }, big = false) => (
     <div
       key={t.ticker}
+      onMouseEnter={() => setHovered(t)}
+      onMouseLeave={() => setHovered(null)}
       style={{
         background: tileBg(t.change_pct),
-        border: "1px solid #0b0e14",
+        border: hovered?.ticker === t.ticker ? "1px solid #38bdf8" : "1px solid #0b0e14",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -31,6 +35,7 @@ export default function NasdaqHeatmap({ state }: Props) {
         padding: 3,
         fontFamily: "JetBrains Mono",
         overflow: "hidden",
+        cursor: "pointer",
       }}
     >
       <span style={{ fontSize: big ? 13 : 10, fontWeight: 700, color: "#f8fafc" }}>{t.ticker}</span>
@@ -47,12 +52,16 @@ export default function NasdaqHeatmap({ state }: Props) {
   const bas = bySec("Cons. básico");
 
   return (
-    <div className="op-card">
+    <div className="op-card" style={{ overflow: "auto" }}>
       <div className="op-card-header">
         <span className="op-drag-handle">
           <span className="op-drag-dots">⋮⋮</span> Mapa de calor · Nasdaq 100 (29 ações)
         </span>
-        <span className="op-muted">{state.breadth.coverage_weight_pct.toFixed(0)}% índice</span>
+        <span className="op-muted" style={{ fontFamily: "JetBrains Mono", fontSize: 10 }}>
+          {hovered
+            ? `${hovered.ticker} (${hovered.sector}) · peso ${hovered.weight.toFixed(1)}% · ${hovered.change_pct >= 0 ? "+" : ""}${hovered.change_pct.toFixed(2)}%`
+            : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
+        </span>
       </div>
 
       {/* Proportional 3-column sector treemap */}

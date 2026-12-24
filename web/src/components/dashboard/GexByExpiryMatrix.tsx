@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
@@ -35,21 +36,26 @@ function cellBg(v: number, maxAbs: number, isMaxCol: boolean): React.CSSProperti
 }
 
 export default function GexByExpiryMatrix({ state }: Props) {
+  const [narrowZoom, setNarrowZoom] = useState(false);
   const mat = state.gex_by_expiry_matrix;
   if (!mat || !mat.rows.length) return null;
 
-  const { dtes, rows } = mat;
+  const { dtes, rows: rawRows } = mat;
+  const rows = narrowZoom
+    ? rawRows.filter((r) => Math.abs(r.strike - state.kpis.spot) <= state.kpis.spot * 0.012)
+    : rawRows;
+  const displayRows = rows.length ? rows : rawRows;
   const maxAbs = Math.max(
     1,
-    ...rows.flatMap((r) => dtes.map((d) => Math.abs(r.cells[String(d)] ?? 0)))
+    ...displayRows.flatMap((r) => dtes.map((d) => Math.abs(r.cells[String(d)] ?? 0)))
   );
 
   // Max absolute cell per DTE column for yellow highlight
   const maxStrikeByDte: Record<number, number> = {};
   for (const d of dtes) {
-    let bestK = rows[0].strike;
+    let bestK = displayRows[0].strike;
     let bestV = -1;
-    for (const r of rows) {
+    for (const r of displayRows) {
       const av = Math.abs(r.cells[String(d)] ?? 0);
       if (av > bestV) {
         bestV = av;
@@ -77,13 +83,17 @@ export default function GexByExpiryMatrix({ state }: Props) {
         <span className="op-drag-handle">
           <span className="op-drag-dots">⋮⋮</span> GEX por vencimento{" "}
           <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>
-            GEX líquido de cada strike em cada vencimento ($ por 1%) · ±2.5% do preço · contorno = maior da coluna
+            GEX líquido de cada strike em cada vencimento ($ por 1%) · ±{narrowZoom ? "1.2%" : "2.5%"} do preço · contorno = maior da coluna
           </span>
         </span>
+        <div className="op-toolbar-group">
+          <button type="button" className={`op-pill ${narrowZoom ? "active" : ""}`} onClick={() => setNarrowZoom(true)}>Zoom ±1.2%</button>
+          <button type="button" className={`op-pill ${!narrowZoom ? "active" : ""}`} onClick={() => setNarrowZoom(false)}>±2.5%</button>
+        </div>
       </div>
-      <div style={{ overflowX: "auto" }}>
+      <div style={{ overflow: "auto", maxHeight: 420 }}>
         <table className="op-table" style={{ borderCollapse: "separate", borderSpacing: "3px 2px" }}>
-          <thead>
+          <thead style={{ position: "sticky", top: 0, background: "#0f1521", zIndex: 2 }}>
             <tr>
               <th>Nível</th>
               <th>Preço</th>
@@ -95,7 +105,7 @@ export default function GexByExpiryMatrix({ state }: Props) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => {
+            {displayRows.map((r) => {
               const badge = badgeFor(r.strike);
               const isSpot = Math.abs(r.strike - state.kpis.spot) < 0.6;
               return (

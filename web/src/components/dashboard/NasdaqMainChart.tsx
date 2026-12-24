@@ -27,28 +27,63 @@ export default function NasdaqMainChart({ state }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const didFitRef = useRef<string>("");
 
   const [winLabel, setWinLabel] = useState("6h");
   const [showGexProfile, setShowGexProfile] = useState(true);
   const [showFolegoOverlay, setShowFolegoOverlay] = useState(false);
   const [soundAlert, setSoundAlert] = useState(false);
+  const [hoverInfo, setHoverInfo] = useState<{
+    time: string;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  } | null>(null);
   const [overlayBars, setOverlayBars] = useState<Array<{ strike: number; y: number; net_gex: number }>>([]);
   const [activePills, setActivePills] = useState<Record<string, boolean>>({
-    NIVEIS: true,
-    "Zonas-chave": true,
     GEX: true,
     "Ao vivo": true,
-    EM: true,
-    σ: true,
     Sessão: false,
   });
 
   const togglePill = (p: string) => setActivePills((prev) => ({ ...prev, [p]: !prev[p] }));
 
-  const visibleBars = useMemo(() => {
-    const w = WINDOWS.find((x) => x.label === winLabel) ?? WINDOWS[2];
-    return state.candles_m1.slice(-w.bars);
-  }, [state.candles_m1, winLabel]);
+  const allBars = state.candles_m1;
+
+  const applyWindowRange = (label: string) => {
+    const chart = chartRef.current;
+    if (!chart || !allBars.length) return;
+    const w = WINDOWS.find((x) => x.label === label) ?? WINDOWS[2];
+    const total = allBars.length;
+    if (w.bars >= total) {
+      chart.timeScale().fitContent();
+    } else {
+      chart.timeScale().setVisibleLogicalRange({
+        from: Math.max(0, total - w.bars),
+        to: total + 6,
+      });
+    }
+  };
+
+  const handleSelectWindow = (label: string) => {
+    setWinLabel(label);
+    applyWindowRange(label);
+  };
+
+  const handleZoom = (factor: number) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return;
+    const span = range.to - range.from;
+    const newSpan = Math.max(15, Math.min(allBars.length + 20, span * factor));
+    const center = (range.from + range.to) / 2;
+    chart.timeScale().setVisibleLogicalRange({
+      from: center - newSpan / 2,
+      to: center + newSpan / 2,
+    });
+  };
 
   const syncGexOverlay = useMemo(() => {
     return () => {
@@ -77,9 +112,23 @@ export default function NasdaqMainChart({ state }: Props) {
         vertLines: { color: "#151d2b" },
         horzLines: { color: "#151d2b" },
       },
+      crosshair: {
+        mode: 0,
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: true,
+      },
+      handleScale: {
+        axisPressedMouseMove: { time: true, price: true },
+        mouseWheel: true,
+        pinch: true,
+      },
       width: el.clientWidth,
-      height: Math.max(el.clientHeight, 320),
-      timeScale: { timeVisible: true, secondsVisible: false },
+      height: Math.max(el.clientHeight, 340),
+      timeScale: { timeVisible: true, secondsVisible: false, rightOffset: 6 },
     });
     const series = chart.addCandlestickSeries({
       upColor: "#22c55e",
@@ -91,11 +140,31 @@ export default function NasdaqMainChart({ state }: Props) {
     chartRef.current = chart;
     seriesRef.current = series;
 
+    chart.subscribeCrosshairMove((param) => {
+      if (!param.time || !param.seriesData) {
+        setHoverInfo(null);
+        return;
+      }
+      const d = param.seriesData.get(series) as { open: number; high: number; low: number; close: number } | undefined;
+      if (!d) {
+        setHoverInfo(null);
+        return;
+      }
+      const dt = new Date(Number(param.time) * 1000);
+      setHoverInfo({
+        time: dt.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+        open: d.open,
+        high: d.high,
+        low: d.low,
+        close: d.close,
+      });
+    });
+
     const ro = new ResizeObserver(() => {
       if (containerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
           width: containerRef.current.clientWidth,
-          height: Math.max(containerRef.current.clientHeight, 320),
+          height: Math.max(containerRef.current.clientHeight, 340),
         });
       }
     });
@@ -114,7 +183,7 @@ export default function NasdaqMainChart({ state }: Props) {
     const chart = chartRef.current;
     if (!series || !chart) return;
     series.setData(
-      visibleBars.map((b) => ({
+      allBars.map((b) => ({
         time: b.time as UTCTimestamp,
         open: b.open,
         high: b.high,
@@ -123,12 +192,18 @@ export default function NasdaqMainChart({ state }: Props) {
       }))
     );
 
-    if (showFolegoOverlay && visibleBars.length >= 10) {
+    const fitKey = `${state.ticker}:${state.unit}`;
+    if (allBars.length > 0 && didFitRef.current !== fitKey) {
+      applyWindowRange(winLabel);
+      didFitRef.current = fitKey;
+    }
+
+    if (showFolegoOverlay && allBars.length >= 10) {
       const markers: SeriesMarker<Time>[] = [];
-      for (let i = 3; i < visibleBars.length - 3; i += 12) {
-        const b = visibleBars[i];
-        const isLocalHigh = b.high >= visibleBars[i - 1].high && b.high >= visibleBars[i + 1].high;
-        const isLocalLow = b.low <= visibleBars[i - 1].low && b.low <= visibleBars[i + 1].low;
+      for (let i = 3; i < allBars.length - 3; i += 12) {
+        const b = allBars[i];
+        const isLocalHigh = b.high >= allBars[i - 1].high && b.high >= allBars[i + 1].high;
+        const isLocalLow = b.low <= allBars[i - 1].low && b.low <= allBars[i + 1].low;
         if (isLocalHigh) {
           markers.push({ time: b.time as UTCTimestamp, position: "aboveBar", color: "#f59e0b", shape: "arrowDown", text: "Ex" });
         } else if (isLocalLow) {
@@ -153,7 +228,6 @@ export default function NasdaqMainChart({ state }: Props) {
     const addLine = (price: number | null, title: string, color: string, dashed = false) => {
       if (price == null) return;
       const z = ((price - spot) / sigDay).toFixed(1);
-      const label = activePills["σ"] ? `${title} ${z}σ` : title;
       lines.push(
         series.createPriceLine({
           price,
@@ -161,12 +235,12 @@ export default function NasdaqMainChart({ state }: Props) {
           lineWidth: 1,
           lineStyle: dashed ? 2 : 0,
           axisLabelVisible: true,
-          title: label,
+          title: `${title} ${z}σ`,
         })
       );
     };
 
-    if (activePills.NIVEIS) {
+    if (activePills.GEX) {
       addLine(state.levels.cw_14d, `Call wall +14d${gexAtStrike(state.levels.cw_14d)}`, "#16a34a", true);
       addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte)}`, "#22c55e", false);
       addLine(state.levels.gamma_flip, "Flip pub.", "#f59e0b", false);
@@ -174,18 +248,8 @@ export default function NasdaqMainChart({ state }: Props) {
       addLine(state.levels.pw_0dte, `Put wall 0DTE${gexAtStrike(state.levels.pw_0dte)}`, "#ef4444", false);
       addLine(state.levels.pw_14d, `Put wall 14d${gexAtStrike(state.levels.pw_14d)}`, "#dc2626", true);
     }
-    if (activePills["Zonas-chave"]) {
-      const topZone = state.zones.ACIMA[0];
-      const botZone = state.zones.ABAIXO[0];
-      if (topZone) addLine(topZone.center, `Zona ★${topZone.score.toFixed(1)}`, "#4ade80", true);
-      if (botZone) addLine(botZone.center, `Zona ★${botZone.score.toFixed(1)}`, "#f87171", true);
-    }
     if (activePills["Ao vivo"]) {
       addLine(state.kpis.vwap, "VWAP", "#60a5fa", true);
-    }
-    if (activePills.EM) {
-      addLine(spot + state.day_map.em_08, "EM +0.8σ", "#38bdf8", true);
-      addLine(spot - state.day_map.em_08, "EM -0.8σ", "#38bdf8", true);
     }
     if (activePills.Sessão) {
       addLine(state.day_map.open, "Abertura", "#94a3b8", true);
@@ -202,7 +266,7 @@ export default function NasdaqMainChart({ state }: Props) {
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRangeChange);
       lines.forEach((l) => series.removePriceLine(l));
     };
-  }, [visibleBars, state, activePills, showFolegoOverlay, syncGexOverlay]);
+  }, [allBars, state, activePills, showFolegoOverlay, syncGexOverlay, winLabel]);
 
   useEffect(() => {
     if (!soundAlert || state.kpis.flip_dist_live == null) return;
@@ -235,11 +299,14 @@ export default function NasdaqMainChart({ state }: Props) {
               key={w.label}
               type="button"
               className={`op-pill ${winLabel === w.label ? "active" : ""}`}
-              onClick={() => setWinLabel(w.label)}
+              onClick={() => handleSelectWindow(w.label)}
             >
               {w.label}
             </button>
           ))}
+          <button type="button" className="op-pill" title="Zoom in" onClick={() => handleZoom(0.65)}>+</button>
+          <button type="button" className="op-pill" title="Zoom out" onClick={() => handleZoom(1.5)}>−</button>
+          <button type="button" className="op-pill" title="Resetar zoom" onClick={() => applyWindowRange(winLabel)}>Reset</button>
           <button
             type="button"
             className={`op-pill ${showGexProfile ? "active" : ""}`}
@@ -264,21 +331,31 @@ export default function NasdaqMainChart({ state }: Props) {
         </div>
       </div>
 
-      <div className="op-toolbar-group" style={{ marginBottom: 6 }}>
-        {Object.keys(activePills).map((p) => (
-          <button
-            key={p}
-            type="button"
-            className={`op-pill ${activePills[p] ? "active" : ""}`}
-            onClick={() => togglePill(p)}
-          >
-            {p}
-          </button>
-        ))}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
+        <div className="op-toolbar-group">
+          {(["GEX", "Ao vivo", "Sessão"] as const).map((p) => (
+            <button
+              key={p}
+              type="button"
+              className={`op-pill ${activePills[p] ? "active" : ""}`}
+              onClick={() => togglePill(p)}
+            >
+              {p}
+            </button>
+          ))}
+        </div>
+        {hoverInfo && (
+          <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", color: "#9fb0c7" }}>
+            {hoverInfo.time} · O <b style={{ color: "#e2e8f0" }}>{hoverInfo.open.toFixed(2)}</b> H{" "}
+            <b style={{ color: "#22c55e" }}>{hoverInfo.high.toFixed(2)}</b> L{" "}
+            <b style={{ color: "#ef4444" }}>{hoverInfo.low.toFixed(2)}</b> C{" "}
+            <b style={{ color: "#38bdf8" }}>{hoverInfo.close.toFixed(2)}</b>
+          </div>
+        )}
       </div>
 
-      <div style={{ position: "relative", flex: 1, minHeight: 320 }}>
-        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 320 }} />
+      <div style={{ position: "relative", flex: 1, minHeight: 340 }}>
+        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 340 }} />
         {gexVisible && overlayBars.length > 0 && (
           <svg
             style={{

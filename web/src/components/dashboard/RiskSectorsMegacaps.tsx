@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
 
 interface Props {
@@ -13,10 +14,13 @@ const SECTOR_COLORS: Record<string, string> = {
 };
 
 export default function RiskSectorsMegacaps({ state }: Props) {
+  const [focusSector, setFocusSector] = useState<string | null>(null);
+  const [yScaleFactor, setYScaleFactor] = useState<number>(1);
   const { roro } = state.kpis;
   const { sectors, total_pts_nq, megacaps } = state.breadth;
   const angle = Math.max(-90, Math.min(90, (roro.score / 10) * 90));
   const totalM15Pts = sectors.reduce((acc, s) => acc + (s.m15_pct / 100) * state.kpis.spot * (s.weight_pct / 100), 0);
+  const activeSector = sectors.find((s) => s.sector === focusSector) ?? null;
 
   return (
     <div className="op-card">
@@ -24,10 +28,17 @@ export default function RiskSectorsMegacaps({ state }: Props) {
         <span className="op-drag-handle">
           <span className="op-drag-dots">⋮⋮</span> RISCO, SETORES E MEGACAPS
         </span>
+        <div className="op-toolbar-group">
+          <button type="button" className="op-pill" title="Zoom in escala setorial" onClick={() => setYScaleFactor((f) => Math.max(0.25, f * 0.7))}>+</button>
+          <button type="button" className="op-pill" title="Zoom out escala setorial" onClick={() => setYScaleFactor((f) => Math.min(3, f * 1.4))}>−</button>
+          {yScaleFactor !== 1 && (
+            <button type="button" className="op-pill" title="Resetar" onClick={() => setYScaleFactor(1)}>↺</button>
+          )}
+        </div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.2fr 1fr", gap: 8, flex: 1, overflow: "auto" }}>
+      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.25fr 1fr", gap: 8, flex: 1, overflow: "auto" }}>
         {/* Col 1: Gauge + 5-asset table side by side */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0, overflow: "auto" }}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}>
             <svg viewBox="0 0 140 84" style={{ width: 96, height: 60 }}>
               <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
@@ -43,7 +54,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             </div>
           </div>
 
-          <div style={{ overflowX: "auto", flex: 1, minWidth: 0 }}>
+          <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
             <table className="op-table" style={{ fontSize: 10 }}>
               <thead>
                 <tr>
@@ -69,39 +80,46 @@ export default function RiskSectorsMegacaps({ state }: Props) {
           </div>
         </div>
 
-        {/* Col 2: Setores do Nasdaq (chart + table) */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflowX: "auto", minWidth: 0 }}>
+        {/* Col 2: Setores do Nasdaq (interactive chart + table) */}
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "auto", minWidth: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
             <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· peso cap.</span></span>
-            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono" }}>{state.breadth.coverage_weight_pct.toFixed(0)}% índice</span>
+            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono" }}>
+              {activeSector ? `${activeSector.sector}: ${activeSector.day_pct >= 0 ? "+" : ""}${activeSector.day_pct.toFixed(2)}%` : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
+            </span>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.15fr", gap: 8, alignItems: "center", flex: 1 }}>
-            {/* Multi-line sector trajectory */}
             {(() => {
-              const w = 150;
-              const h = 92;
-              const maxAbs = Math.max(0.5, ...sectors.map((s) => Math.abs(s.day_pct)));
-              const yOf = (v: number) => h / 2 - (v / maxAbs) * (h / 2 - 10);
+              const w = 155;
+              const h = 98;
+              const maxAbs = Math.max(0.25, ...sectors.map((s) => Math.abs(s.day_pct))) * yScaleFactor;
+              const yOf = (v: number) => Math.max(6, Math.min(h - 6, h / 2 - (v / maxAbs) * (h / 2 - 10)));
               return (
-                <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 92 }}>
+                <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 98, cursor: "crosshair" }}>
                   <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="#233044" strokeDasharray="3,3" />
                   <text x="2" y="10" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">+{maxAbs.toFixed(1)}%</text>
                   <text x="2" y={h / 2 - 2} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">0%</text>
                   <text x="2" y={h - 3} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">-{maxAbs.toFixed(1)}%</text>
                   {sectors.map((s) => {
                     const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
+                    const dimmed = focusSector && focusSector !== s.sector;
                     const mid = (s.day_pct - s.m15_pct) * 0.65;
                     const pre = (s.day_pct - s.m15_pct);
                     const pts = [
                       `0,${yOf(0).toFixed(1)}`,
                       `${(w * 0.35).toFixed(1)},${yOf(mid).toFixed(1)}`,
                       `${(w * 0.7).toFixed(1)},${yOf(pre).toFixed(1)}`,
-                      `${w - 4},${yOf(s.day_pct).toFixed(1)}`,
+                      `${w - 6},${yOf(s.day_pct).toFixed(1)}`,
                     ].join(" ");
                     return (
-                      <g key={s.sector}>
-                        <polyline fill="none" stroke={col} strokeWidth="1.5" points={pts} />
-                        <circle cx={w - 4} cy={yOf(s.day_pct)} r="2.2" fill={col} />
+                      <g
+                        key={s.sector}
+                        style={{ opacity: dimmed ? 0.25 : 1, cursor: "pointer" }}
+                        onMouseEnter={() => setFocusSector(s.sector)}
+                        onMouseLeave={() => setFocusSector(null)}
+                      >
+                        <polyline fill="none" stroke={col} strokeWidth={focusSector === s.sector ? "2.4" : "1.5"} points={pts} />
+                        <circle cx={w - 6} cy={yOf(s.day_pct)} r={focusSector === s.sector ? "3.2" : "2.2"} fill={col} />
                       </g>
                     );
                   })}
@@ -119,7 +137,12 @@ export default function RiskSectorsMegacaps({ state }: Props) {
               </thead>
               <tbody>
                 {sectors.map((s) => (
-                  <tr key={s.sector}>
+                  <tr
+                    key={s.sector}
+                    onMouseEnter={() => setFocusSector(s.sector)}
+                    onMouseLeave={() => setFocusSector(null)}
+                    style={{ background: focusSector === s.sector ? "#151f30" : undefined, cursor: "pointer" }}
+                  >
                     <td style={{ whiteSpace: "nowrap" }}>
                       <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
                       {s.sector}
@@ -145,14 +168,14 @@ export default function RiskSectorsMegacaps({ state }: Props) {
         </div>
 
         {/* Col 3: Megacaps */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0, overflow: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700 }}>
             <span>Megacaps</span>
             <span>
               <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px", overflowY: "auto" }}>
             {megacaps.items.map((m) => (
               <div
                 key={m.ticker}
