@@ -463,10 +463,39 @@ class SchwabStreamWorker:
                                 hi = max(b["h"] for b in bars[-390:])
                                 lo = min(b["l"] for b in bars[-390:])
                                 self.state.overnight_hi_lo["NDX"] = (hi, lo)
+                    # Real 5m history from Schwab price_history for macro proxies (zero delay)
+                    schwab_macro_map = {
+                        "DXY": "UUP",
+                        "US02": "SHY",
+                        "US10": "IEF",
+                        "USDJPY": "FXY",
+                        "VIX": "$VIX",
+                        "SPX": "$SPX",
+                    }
+                    for mkey, ssym in schwab_macro_map.items():
+                        try:
+                            mph = client.price_history(
+                                ssym, periodType="day", period=2, frequencyType="minute",
+                                frequency=5, needExtendedHoursData=True,
+                            )
+                            if mph.ok:
+                                mcandles = mph.json().get("candles") or []
+                                if mcandles:
+                                    pts = [
+                                        {
+                                            "ts": datetime.fromtimestamp(int(c["datetime"] // 1000), tz=timezone.utc).isoformat(),
+                                            "value": round(float(c["close"]), 4),
+                                        }
+                                        for c in mcandles[-288:]
+                                    ]
+                                    with self.state._lock:
+                                        self.state.macro_history[mkey] = pts
+                        except Exception:
+                            pass
             except Exception as exc:  # noqa: BLE001
                 log.debug("Schwab REST hydration error: %s", exc)
 
-        # 2. Free Yahoo Finance v8 for macro history & any missing index/futures series
+        # 2. Free Yahoo Finance v8 ONLY as fallback for any macro/index series Schwab did not populate
         macro_map = {
             "DXY": "DX-Y.NYB",
             "US02": "^IRX",
@@ -476,6 +505,8 @@ class SchwabStreamWorker:
             "SPX": "^GSPC",
         }
         for key, ysym in macro_map.items():
+            if self.state.macro_history.get(key):
+                continue
             yh = fetch_yahoo_history(ysym, interval="5m", range_str="5d")
             bars = yh.get("bars") or []
             if bars:
@@ -490,12 +521,13 @@ class SchwabStreamWorker:
                         if yh.get("prev_close"):
                             self.state.prev_close.setdefault("SPX", float(yh["prev_close"]))
 
-        # Futures NQ=F / ES=F & fallback NDX bars if Schwab price_history wasn't available
+        # Futures NQ/ES: use Yahoo only if not already fed by Schwab LEVELONE_FUTURES
         for fut_k, ysym in (("NQ", "NQ=F"), ("ES", "ES=F")):
-            yh = fetch_yahoo_history(ysym, interval="1m", range_str="1d")
-            if yh.get("price"):
-                with self.state._lock:
-                    self.state.spots[fut_k] = float(yh["price"])
+            if fut_k not in self.state.spots:
+                yh = fetch_yahoo_history(ysym, interval="1m", range_str="1d")
+                if yh.get("price"):
+                    with self.state._lock:
+                        self.state.spots[fut_k] = float(yh["price"])
         if not self.state.candles_m1.get("NDX"):
             yh_ndx = fetch_yahoo_history("^NDX", interval="5m", range_str="5d")
             if yh_ndx.get("bars"):
@@ -624,10 +656,20 @@ class SchwabStreamWorker:
                                 "ts": datetime.now(timezone.utc).isoformat(),
                                 "value": float(last_px),
                             })
+                        elif key in ("UUP", "SHY", "IEF", "FXY") and last_px is not None:
+                            m_alias = {"UUP": "DXY", "SHY": "US02", "IEF": "US10", "FXY": "USDJPY"}[key]
+                            self.state.macro_history.setdefault(m_alias, []).append({
+                                "ts": datetime.now(timezone.utc).isoformat(),
+                                "value": float(last_px),
+                            })
                         elif key == "$NDX" and last_px is not None:
                             self.state.spots["NDX"] = float(last_px)
                         elif key == "$SPX" and last_px is not None:
                             self.state.spots["SPX"] = float(last_px)
+                            self.state.macro_history.setdefault("SPX", []).append({
+                                "ts": datetime.now(timezone.utc).isoformat(),
+                                "value": float(last_px),
+                            })
                         elif key == "$TNX" and last_px is not None:
                             self.state.macro_history.setdefault("US10", []).append({
                                 "ts": datetime.now(timezone.utc).isoformat(),
