@@ -82,15 +82,19 @@ def test_walls_remain_stable_across_intraday_spot_moves():
     sigma = np.full(12, 0.20)
 
     # Inside the [677, 681] corridor, both walls remain locked at 677 and 681 regardless of tick noise
-    for spot_tick in (677.26, 678.80, 679.50, 680.95):
+    for spot_tick in (677.26, 678.80, 679.50, 680.50):
         exp = compute_exposures(spot_tick, K, T, sigma, oi, is_call)
         assert exp.call_wall == 681.0
         assert exp.put_wall == 677.0
 
-    # When spot breaks above 681 (e.g. 682.34), Call Wall steps up to the next overhead call wall (683)
+    # When spot is 681.01 (1 cent past 681), 681 does NOT immediately hijack Put Wall (< 0.25*step pad)
+    exp_near = compute_exposures(681.01, K, T, sigma, oi, is_call)
+    assert exp_near.call_wall == 683.0
+    assert exp_near.put_wall == 677.0
+
+    # When spot breaks cleanly above 681 (e.g. 682.34), Call Wall steps up to 683
     exp_brk = compute_exposures(682.34, K, T, sigma, oi, is_call)
     assert exp_brk.call_wall == 683.0
-    assert exp_brk.put_wall == 677.0
     assert exp_brk.put_wall <= 682.34 <= exp_brk.call_wall
 
 

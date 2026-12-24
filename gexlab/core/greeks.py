@@ -212,22 +212,33 @@ def compute_exposures(
     if not np.any(in_band):
         in_band = np.ones(n_k, dtype=bool)
 
+    step = float(np.median(np.diff(uniq_k))) if uniq_k.size > 1 else 1.0
+    atm_pad = max(0.25 * step, S_wall * 0.0003) if S_wall > 0 else 0.0
+
+    call_strict = in_band & (uniq_k >= S_wall + atm_pad) if S_wall > 0 else in_band
     call_above = in_band & (uniq_k >= S_wall) if S_wall > 0 else in_band
     call_wall: float | None = None
+    call_cand_strict = np.where(call_strict, pin_call_gex, -np.inf)
     call_cand_above = np.where(call_above, pin_call_gex, -np.inf)
     call_cand_band = np.where(in_band, pin_call_gex, -np.inf)
-    if np.any(call_cand_above > 0):
+    if np.any(call_cand_strict > 0):
+        call_wall = float(uniq_k[int(np.argmax(call_cand_strict))])
+    elif np.any(call_cand_above > 0):
         call_wall = float(uniq_k[int(np.argmax(call_cand_above))])
     elif np.any(call_cand_band > 0):
         call_wall = float(uniq_k[int(np.argmax(call_cand_band))])
     elif np.any(call_gex > 0):
         call_wall = float(uniq_k[int(np.argmax(call_gex))])
 
+    put_strict = in_band & (uniq_k <= S_wall - atm_pad) if S_wall > 0 else in_band
     put_below = in_band & (uniq_k <= S_wall) if S_wall > 0 else in_band
     put_wall: float | None = None
+    put_cand_strict = np.where(put_strict, pin_put_gex, np.inf)
     put_cand_below = np.where(put_below, pin_put_gex, np.inf)
     put_cand_band = np.where(in_band, pin_put_gex, np.inf)
-    if np.any(put_cand_below < 0):
+    if np.any(put_cand_strict < 0):
+        put_wall = float(uniq_k[int(np.argmin(put_cand_strict))])
+    elif np.any(put_cand_below < 0):
         put_wall = float(uniq_k[int(np.argmin(put_cand_below))])
     elif np.any(put_cand_band < 0):
         put_wall = float(uniq_k[int(np.argmin(put_cand_band))])
