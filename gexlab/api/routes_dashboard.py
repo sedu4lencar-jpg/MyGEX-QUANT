@@ -135,7 +135,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, q=q_yield, volume=vol0, alpha_vol=alpha_vol)
     exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, q=q_yield, volume=vol14, alpha_vol=alpha_vol)
 
-    flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, q=q_yield, band=0.10, grid_points=200)
+    flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, q=q_yield, band=0.10, grid_points=200)
+    if not flips:
+        flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, q=q_yield, band=0.10, grid_points=200)
     flip = nearest_gamma_flip(flips, spot)
     mp0 = compute_max_pain(K0, oi0, ic0)
 

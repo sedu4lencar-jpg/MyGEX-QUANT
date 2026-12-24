@@ -448,7 +448,7 @@ class SchwabStreamWorker:
                         ph_map[act] = act
                     for tk_key, ssym in ph_map.items():
                         try:
-                            ph = client.price_history(ssym, periodType="day", period=5, frequencyType="minute", frequency=1, needExtendedHoursData=True)
+                            ph = client.price_history(ssym, periodType="day", period=5, frequencyType="minute", frequency=1, needExtendedHoursData=False)
                             if ph.ok:
                                 candles = ph.json().get("candles") or []
                                 if candles:
@@ -465,7 +465,7 @@ class SchwabStreamWorker:
                                     ]
                                     with self.state._lock:
                                         self.state.candles_m1[tk_key] = bars
-                                        self.state.spots[tk_key] = bars[-1]["c"]
+                                        self.state.spots.setdefault(tk_key, bars[-1]["c"])
                                         hi = max(b["h"] for b in bars[-390:])
                                         lo = min(b["l"] for b in bars[-390:])
                                         self.state.overnight_hi_lo[tk_key] = (hi, lo)
@@ -585,7 +585,7 @@ class SchwabStreamWorker:
                     client = schwab._client(creds)
                     ph = client.price_history(
                         ssym, periodType="day", period=5, frequencyType="minute",
-                        frequency=1, needExtendedHoursData=True,
+                        frequency=1, needExtendedHoursData=False,
                     )
                     if ph.ok:
                         candles = ph.json().get("candles") or []
