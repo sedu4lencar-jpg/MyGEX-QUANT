@@ -139,6 +139,7 @@ def compute_exposures(
     volume: np.ndarray | None = None,
     alpha_vol: float = 0.0,
     dealer_signs: np.ndarray | None = None,
+    wall_spot: float | None = None,
 ) -> ExposureTable:
     """Compute vectorized GEX, DEX, VEX, CEX per strike and key levels.
 
@@ -204,11 +205,12 @@ def compute_exposures(
     np.add.at(pin_call_gex, inv[call_mask], pin_gex_c[call_mask])
     np.add.at(pin_put_gex, inv[~call_mask], pin_gex_c[~call_mask])
 
-    in_band = (uniq_k >= S * 0.85) & (uniq_k <= S * 1.15) if S > 0 else np.ones(n_k, dtype=bool)
+    S_wall = float(wall_spot) if wall_spot is not None else float(S)
+    in_band = (uniq_k >= S_wall * 0.85) & (uniq_k <= S_wall * 1.15) if S_wall > 0 else np.ones(n_k, dtype=bool)
     if not np.any(in_band):
         in_band = np.ones(n_k, dtype=bool)
 
-    call_above = in_band & (uniq_k >= S) if S > 0 else in_band
+    call_above = in_band & (uniq_k >= S_wall) if S_wall > 0 else in_band
     call_wall: float | None = None
     call_cand_above = np.where(call_above, pin_call_gex, -np.inf)
     call_cand_band = np.where(in_band, pin_call_gex, -np.inf)
@@ -219,7 +221,7 @@ def compute_exposures(
     elif np.any(call_gex > 0):
         call_wall = float(uniq_k[int(np.argmax(call_gex))])
 
-    put_below = in_band & (uniq_k <= S) if S > 0 else in_band
+    put_below = in_band & (uniq_k <= S_wall) if S_wall > 0 else in_band
     put_wall: float | None = None
     put_cand_below = np.where(put_below, pin_put_gex, np.inf)
     put_cand_band = np.where(in_band, pin_put_gex, np.inf)

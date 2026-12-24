@@ -132,7 +132,7 @@ export default function PainelOperacional({
 
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
-  const [positions, setPositions] = useState<"oi" | "oi_vol">("oi_vol");
+  const [positions, setPositions] = useState<"oi" | "oi_vol">("oi");
   const [customizing, setCustomizing] = useState(false);
   const [zoomedPanel, setZoomedPanel] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(readLayout);

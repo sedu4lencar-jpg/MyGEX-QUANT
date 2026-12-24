@@ -112,6 +112,7 @@ class HybridMarketState:
         self._iv_30d_ts: dict[str, float] = {}
         self._etf_macro_anchor: dict[str, tuple[float, float]] = {}
         self._eq_15m_anchor: dict[str, tuple[float, float]] = {}
+        self._wall_anchor: dict[str, tuple[float, float]] = {}
 
         use_demo = config.is_demo() if demo is None else demo
         if use_demo:
@@ -284,6 +285,22 @@ class HybridMarketState:
             if now_ts - self.last_resub_ts < RESUBSCRIBE_COOLDOWN_S:
                 return False
             return abs(current_spot - self.anchor_spot) > RESUBSCRIBE_SIGMA_FRAC * sigma_day
+
+    def get_wall_spot(self, ticker: str, spot: float, strike_step: float = 1.0, now_ts: float | None = None) -> float:
+        """Hysteresis-latched spot for Call/Put Wall fences so penny wiggles across a strike never flip walls every second."""
+        now_t = time.time() if now_ts is None else now_ts
+        tk_u = ticker.upper()
+        with self._lock:
+            anc = self._wall_anchor.get(tk_u)
+            if anc is None:
+                self._wall_anchor[tk_u] = (spot, now_t)
+                return spot
+            prev_s, prev_t = anc
+            thresh = max(strike_step * 0.75, spot * 0.002)
+            if abs(spot - prev_s) >= thresh and (now_t - prev_t) >= 60.0:
+                self._wall_anchor[tk_u] = (spot, now_t)
+                return spot
+            return prev_s
 
     def sync_from_chain(self, chain) -> None:
         """Bridge a gexlab.models.Chain (from Live map / service.cached_chain) into HybridMarketState."""

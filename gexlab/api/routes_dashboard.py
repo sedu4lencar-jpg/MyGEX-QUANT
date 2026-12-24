@@ -242,8 +242,12 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     K0, T0, sig0, oi0, vol0, ic0 = _to_arrays(recs_0)
     K14, T14, sig14, oi14, vol14, ic14 = _to_arrays(recs_14)
 
-    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol)
-    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol)
+    uniq_strikes = np.unique(K0) if K0.size > 1 else np.unique(K14)
+    strike_step = float(np.median(np.diff(uniq_strikes))) if uniq_strikes.size > 1 else 1.0
+    wall_spot = st.get_wall_spot(tk, spot, strike_step=max(strike_step, 0.25))
+
+    exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol, wall_spot=wall_spot)
+    exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol, wall_spot=wall_spot)
 
     flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, band=0.10, grid_points=200)
     if not flips:

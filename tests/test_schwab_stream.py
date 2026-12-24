@@ -63,3 +63,16 @@ def test_can_stream_detects_401_without_starting_streamer():
     ok2, msg2 = worker._can_stream(ok_client)
     assert ok2 is True and msg2 is None
 
+
+def test_wall_spot_hysteresis_ignores_penny_wiggles():
+    st = HybridMarketState(demo=False)
+    t0 = 1_700_000_000.0
+    assert st.get_wall_spot("QQQ", 681.99, strike_step=1.0, now_ts=t0) == 681.99
+    # Oscillating 681.99 <-> 682.01 across strike 682.00 stays latched at 681.99
+    assert st.get_wall_spot("QQQ", 682.01, strike_step=1.0, now_ts=t0 + 1.0) == 681.99
+    assert st.get_wall_spot("QQQ", 682.05, strike_step=1.0, now_ts=t0 + 5.0) == 681.99
+    # Large move before 60s cooldown also stays latched
+    assert st.get_wall_spot("QQQ", 684.50, strike_step=1.0, now_ts=t0 + 30.0) == 681.99
+    # Confirmed move >= max(0.75 * step, 0.2% * spot) after 60s updates cleanly
+    assert st.get_wall_spot("QQQ", 684.50, strike_step=1.0, now_ts=t0 + 65.0) == 684.50
+
