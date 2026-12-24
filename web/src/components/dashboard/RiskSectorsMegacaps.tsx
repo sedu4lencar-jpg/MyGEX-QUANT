@@ -101,9 +101,24 @@ export default function RiskSectorsMegacaps({ state }: Props) {
               ))}
             </tbody>
           </table>
-          <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131" }} className="op-muted">
-            soma dos 5 setores = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)} pts</strong>
-            {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong>
+          <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }} className="op-muted">
+            <span>
+              soma = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)}</strong>
+              {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)}</strong>
+            </span>
+            {state.breadth.semis_filter && (
+              <span
+                className={`op-badge ${
+                  state.breadth.semis_filter.status === "Permissão Upside"
+                    ? "ok"
+                    : state.breadth.semis_filter.status === "Pressão Baixista"
+                    ? "on"
+                    : "warn"
+                }`}
+              >
+                Semis: {state.breadth.semis_filter.status}
+              </span>
+            )}
           </div>
         </div>
 

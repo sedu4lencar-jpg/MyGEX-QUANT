@@ -204,6 +204,19 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     # Breadth & Risk-on / Risk-off
     breadth = compute_sector_breadth(eq_day, eq_15m, nq_price=display_spot, cfg=st.cfg)
+    semis_row = next((s for s in breadth["sectors"] if s["sector"] == "Semis"), None)
+    if semis_row:
+        if semis_row["day_pct"] >= 0.30 and semis_row["m15_pct"] >= 0.0:
+            semis_status = "Permissão Upside"
+        elif semis_row["day_pct"] <= -0.30 and semis_row["m15_pct"] <= 0.0:
+            semis_status = "Pressão Baixista"
+        else:
+            semis_status = "Neutro"
+        breadth["semis_filter"] = {
+            "status": semis_status,
+            "day_pct": semis_row["day_pct"],
+            "m15_pct": semis_row["m15_pct"],
+        }
     with st._lock:
         spx_spot = float(st.spots.get("SPX", 5980.0))
         spx_prev = float(st.prev_close.get("SPX", spx_spot))
@@ -246,17 +259,26 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "is_negative_beta": beta_info.get("is_negative_beta", False),
         })
 
-    # GEX by strike +-5%
+    # GEX, DHR (net_dex), DHP, Time Pressure (net_cex), VEX & Flow by strike +-5%
     lo_5, hi_5 = spot * 0.95, spot * 1.05
+    max_abs_dex = float(np.max(np.abs(exp14.net_dex))) if exp14.net_dex.size else 1.0
+    max_abs_dex = max(max_abs_dex, 1.0)
     gex_by_strike = [
         {
             "strike": round(float(k) + basis, 2),
             "call_gex": round(float(cg), 2),
             "put_gex": round(float(pg), 2),
             "net_gex": round(float(ng), 2),
+            "net_dex": round(float(nd), 2),
+            "dhp": round(abs(float(nd)) / max_abs_dex, 3),
+            "net_cex": round(float(nc), 2),
+            "net_vex": round(float(nv), 2),
             "delta_vol": round(sum(r.delta_volume for r in recs_14 if abs(r.strike - k) < 1e-6), 1),
         }
-        for k, cg, pg, ng in zip(exp14.strikes, exp14.call_gex, exp14.put_gex, exp14.net_gex)
+        for k, cg, pg, ng, nd, nc, nv in zip(
+            exp14.strikes, exp14.call_gex, exp14.put_gex, exp14.net_gex,
+            exp14.net_dex, exp14.net_cex, exp14.net_vex,
+        )
         if lo_5 <= k <= hi_5
     ]
 

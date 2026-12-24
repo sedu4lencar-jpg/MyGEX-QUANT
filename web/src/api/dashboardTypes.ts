@@ -104,6 +104,11 @@ export interface DashboardState {
       down: number;
       items: Array<{ ticker: string; change_pct: number }>;
     };
+    semis_filter?: {
+      status: string;
+      day_pct: number;
+      m15_pct: number;
+    };
   };
   macro_direction: Array<{
     asset: string;
@@ -132,6 +137,10 @@ export interface DashboardState {
     call_gex: number;
     put_gex: number;
     net_gex: number;
+    net_dex?: number;
+    dhp?: number;
+    net_cex?: number;
+    net_vex?: number;
     delta_vol: number;
   }>;
   candles_m1: Array<{
