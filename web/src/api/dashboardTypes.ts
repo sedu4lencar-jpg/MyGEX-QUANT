@@ -53,6 +53,9 @@ export interface DashboardState {
     pw_0dte: number | null;
     pw_14d: number | null;
     qqq_spot: number;
+    ndx_spot?: number;
+    spy_spot?: number;
+    spx_spot?: number;
     ratio_nq_chain: number;
   };
   day_map: {

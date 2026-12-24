@@ -64,12 +64,20 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     if tk not in ("NDX", "SPX", "QQQ", "SPY", "GLD", "SLV", "IBIT"):
         tk = "NDX"
     st.active_ticker = tk
+    if not config.is_demo() and not st.candles_m1.get(tk):
+        try:
+            WORKER.ensure_ticker_hydrated(tk)
+        except Exception:
+            pass
 
     with st._lock:
         recs = list((st.chains.get(tk) or {}).values())
         spot = float(st.spots.get(tk, 21240.0))
         nq_spot = float(st.spots.get("NQ", spot + 75.0)) if tk == "NDX" else float(st.spots.get("ES", spot + 22.0))
         qqq_spot = float(st.spots.get("QQQ", 518.0))
+        ndx_spot = float(st.spots.get("NDX", qqq_spot * 41.0))
+        spy_spot = float(st.spots.get("SPY", 598.0))
+        spx_spot = float(st.spots.get("SPX", spy_spot * 10.0))
         open_px = float(st.session_open.get(tk, spot))
         prev_close_px = float(st.prev_close.get(tk, spot))
         ov_hi, ov_lo = st.overnight_hi_lo.get(tk, (spot * 1.003, spot * 0.997))
@@ -221,10 +229,18 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "m15_pct": semis_row["m15_pct"],
         }
     with st._lock:
-        spx_spot = float(st.spots.get("SPX", 5980.0))
-        spx_prev = float(st.prev_close.get("SPX", spx_spot))
-    spx_ret = (spx_spot / spx_prev - 1.0) if spx_prev > 0 else 0.0
-    ndx_ret = (spot / prev_close_px - 1.0) if prev_close_px > 0 else 0.0
+        spx_s = float(st.spots.get("SPX", 5980.0))
+        spx_p = float(st.prev_close.get("SPX", 0.0))
+        if spx_p <= 0:
+            spx_s = float(st.spots.get("SPY", spx_s))
+            spx_p = float(st.prev_close.get("SPY", spx_s))
+        ndx_s = float(st.spots.get("NDX", 21240.0))
+        ndx_p = float(st.prev_close.get("NDX", 0.0))
+        if ndx_p <= 0:
+            ndx_s = float(st.spots.get("QQQ", ndx_s))
+            ndx_p = float(st.prev_close.get("QQQ", ndx_s))
+    spx_ret = (spx_s / spx_p - 1.0) if spx_p > 0 else 0.0
+    ndx_ret = (ndx_s / ndx_p - 1.0) if ndx_p > 0 else 0.0
     tech_lead = compute_tech_leadership(ndx_ret, spx_ret)
 
     macro_1m = {k: [p["value"] for p in v[-2:]] for k, v in macro_hist.items()}
@@ -333,7 +349,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         except Exception:
             pass
 
-    ratio_nq = round(display_spot / qqq_spot, 4) if qqq_spot > 0 else 41.0
+    if tk in ("SPX", "SPY"):
+        ratio_nq = round((display_spot if tk == "SPX" else spx_spot) / spy_spot, 4) if spy_spot > 0 else 10.0
+    else:
+        ratio_nq = round((display_spot if tk == "NDX" else ndx_spot) / qqq_spot, 4) if qqq_spot > 0 else 41.0
 
     return {
         "timestamp": now_utc.isoformat(),
@@ -373,6 +392,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "pw_0dte": pw0_d,
             "pw_14d": pw14_d,
             "qqq_spot": round(qqq_spot, 2),
+            "ndx_spot": round(ndx_spot, 2),
+            "spy_spot": round(spy_spot, 2),
+            "spx_spot": round(spx_spot, 2),
             "ratio_nq_chain": ratio_nq,
         },
         "day_map": {

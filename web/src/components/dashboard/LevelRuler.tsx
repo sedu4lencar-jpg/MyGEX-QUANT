@@ -97,11 +97,13 @@ export default function LevelRuler({ state }: Props) {
         <div>
           <div className="op-muted">REFERÊNCIA</div>
           <div style={{ fontFamily: "JetBrains Mono" }}>
-            QQQ {levels.qqq_spot.toFixed(2)} · NDX {kpis.spot.toFixed(2)}
+            {state.ticker === "SPY" || state.ticker === "SPX"
+              ? `SPY ${(levels.spy_spot ?? kpis.spot).toFixed(2)} · SPX ${(levels.spx_spot ?? kpis.spot).toFixed(2)}`
+              : `QQQ ${levels.qqq_spot.toFixed(2)} · NDX ${(levels.ndx_spot ?? kpis.spot).toFixed(2)}`}
           </div>
         </div>
         <div>
-          <div className="op-muted">RAZÃO NAS100/CADEIA</div>
+          <div className="op-muted">{state.ticker === "SPY" || state.ticker === "SPX" ? "RAZÃO S&P500/CADEIA" : "RAZÃO NAS100/CADEIA"}</div>
           <div style={{ fontFamily: "JetBrains Mono" }}>{levels.ratio_nq_chain.toFixed(4)}</div>
         </div>
         <button type="button" className={`op-btn ${copied ? "active" : "primary"}`} onClick={handleCopyTv}>
