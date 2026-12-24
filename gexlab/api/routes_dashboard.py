@@ -81,7 +81,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         except Exception:
             pass
     has_valid = any(getattr(r, "valid", False) and r.iv > 0 for r in (st.chains.get(tk) or {}).values())
-    if not config.is_demo() and not has_valid:
+    if not has_valid:
         try:
             ch, _, _ = service.cached_chain(tk)
             st.sync_from_chain(ch)
