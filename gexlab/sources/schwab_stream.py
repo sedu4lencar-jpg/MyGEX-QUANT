@@ -168,7 +168,7 @@ class HybridMarketState:
                 pts.append({"ts": ts, "value": round(val, 4)})
             self.macro_history[key] = pts
 
-        # Generate M1 candles for NDX and SPX (720 bars = 12h)
+        # Generate M1 candles with realistic U-shaped intraday volume for true VWAP
         for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
             base_px = self.session_open.get(tk, 21180.0)
             bars = []
@@ -180,12 +180,15 @@ class HybridMarketState:
                 c = max(o + float(rng.normal(0.02 * step_vol, step_vol)), 1.0)
                 h = max(o, c) + abs(float(rng.normal(0, step_vol * 0.5)))
                 l = min(o, c) - abs(float(rng.normal(0, step_vol * 0.5)))
+                u_shape = 1.0 + 1.4 * ((i / 720.0 - 0.5) ** 2)
+                vol = int(max(100, rng.integers(800, 3200) * u_shape))
                 bars.append({
                     "time": int(ts_dt.timestamp()),
                     "o": round(o, 2),
                     "h": round(h, 2),
                     "l": round(l, 2),
                     "c": round(c, 2),
+                    "v": vol,
                 })
                 px = c
             self.candles_m1[tk] = bars
@@ -311,6 +314,8 @@ class HybridMarketState:
     def step_demo_tick(self) -> None:
         """Advance synthetic market state slightly for live Demo Mode."""
         rng = np.random.default_rng()
+        now_utc = datetime.now(timezone.utc)
+        bar_ts = int(now_utc.replace(second=0, microsecond=0).timestamp())
         with self._lock:
             for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
                 bars = self.candles_m1.get(tk)
@@ -319,12 +324,34 @@ class HybridMarketState:
                 last_bar = bars[-1]
                 step = last_bar["c"] * 0.00035
                 new_c = round(max(last_bar["c"] + float(rng.normal(0, step)), 1.0), 2)
-                last_bar["c"] = new_c
-                last_bar["h"] = max(last_bar["h"], new_c)
-                last_bar["l"] = min(last_bar["l"], new_c)
+                if bar_ts > last_bar["time"]:
+                    bars.append({
+                        "time": bar_ts,
+                        "o": last_bar["c"],
+                        "h": max(last_bar["c"], new_c),
+                        "l": min(last_bar["c"], new_c),
+                        "c": new_c,
+                        "v": int(rng.integers(900, 2800)),
+                    })
+                    if len(bars) > 1440:
+                        del bars[0]
+                else:
+                    last_bar["c"] = new_c
+                    last_bar["h"] = max(last_bar["h"], new_c)
+                    last_bar["l"] = min(last_bar["l"], new_c)
+                    last_bar["v"] = int(last_bar.get("v", 1000)) + int(rng.integers(20, 180))
                 self.spots[tk] = new_c
             self.spots["NQ"] = round(self.spots["NDX"] + 75.0, 2)
             self.spots["ES"] = round(self.spots["SPX"] + 22.0, 2)
+            for key, pts in self.macro_history.items():
+                if not pts:
+                    continue
+                last_v = pts[-1]["value"]
+                vol = last_v * 0.0005 if key != "VIX" else 0.05
+                nxt = round(max(last_v + float(rng.normal(0, vol)), 0.1), 4)
+                pts.append({"ts": now_utc.isoformat(), "value": nxt})
+                if len(pts) > 360:
+                    del pts[0]
             for t in list(self.equities_day):
                 self.equities_day[t] = float(np.clip(self.equities_day[t] + rng.normal(0, 0.0004), -0.06, 0.06))
                 self.equities_15m[t] = float(np.clip(self.equities_15m[t] + rng.normal(0, 0.0002), -0.02, 0.02))
@@ -450,6 +477,41 @@ class SchwabStreamWorker:
                             self.state.equities_day[key] = float(net_pct) / 100.0
                         elif key == "$VIX" and last_px is not None:
                             self.state.macro_history.setdefault("VIX", []).append({
+                                "ts": datetime.now(timezone.utc).isoformat(),
+                                "value": float(last_px),
+                            })
+                        elif key == "$NDX" and last_px is not None:
+                            self.state.spots["NDX"] = float(last_px)
+                        elif key == "$SPX" and last_px is not None:
+                            self.state.spots["SPX"] = float(last_px)
+                        elif key == "$TNX" and last_px is not None:
+                            self.state.macro_history.setdefault("US10", []).append({
+                                "ts": datetime.now(timezone.utc).isoformat(),
+                                "value": float(last_px) / 10.0,
+                            })
+                    elif svc == "CHART_EQUITY":
+                        bar_t = row.get("7")
+                        if bar_t is not None and key in self.state.candles_m1:
+                            t_sec = int(float(bar_t) / 1000.0)
+                            self.state.candles_m1[key].append({
+                                "time": t_sec,
+                                "o": float(row.get("1") or 0.0),
+                                "h": float(row.get("2") or 0.0),
+                                "l": float(row.get("3") or 0.0),
+                                "c": float(row.get("4") or 0.0),
+                                "v": int(row.get("5") or 1),
+                            })
+                    elif svc == "LEVELONE_FUTURES":
+                        last_px = row.get("3")
+                        if last_px is not None:
+                            if key.startswith("/NQ"):
+                                self.state.spots["NQ"] = float(last_px)
+                            elif key.startswith("/ES"):
+                                self.state.spots["ES"] = float(last_px)
+                    elif svc == "LEVELONE_FOREX":
+                        last_px = row.get("3")
+                        if last_px is not None and "JPY" in key:
+                            self.state.macro_history.setdefault("USDJPY", []).append({
                                 "ts": datetime.now(timezone.utc).isoformat(),
                                 "value": float(last_px),
                             })

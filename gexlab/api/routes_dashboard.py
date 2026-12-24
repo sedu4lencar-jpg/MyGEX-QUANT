@@ -96,9 +96,21 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     if not recs_0:
         recs_0 = recs_14
 
+    from gexlab import service
+    from gexlab.engine.calendar import time_to_expiry
+
+    now_utc = datetime.now(timezone.utc)
+    cal = service.get_calendar(now_utc)
+
     def _to_arrays(subset):
         K = np.array([r.strike for r in subset], dtype=float)
-        T = np.array([max(r.dte / 365.0, 0.25 / 365.0) for r in subset], dtype=float)
+        ts = []
+        for r in subset:
+            t_yr = time_to_expiry(now_utc, r.expiry, "PM", cal)
+            if t_yr <= 0:
+                t_yr = max(r.dte / 365.0, 1e-4)
+            ts.append(t_yr)
+        T = np.array(ts, dtype=float)
         sig = np.array([r.iv for r in subset], dtype=float)
         oi = np.array([r.oi for r in subset], dtype=float)
         vol = np.array([r.volume for r in subset], dtype=float)
@@ -155,9 +167,14 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     pub_snap = SNAPSHOTS.get_published(tk) or live_snap
     comparison = SNAPSHOTS.compare(tk)
 
-    # VWAP approximation on session M1 bars
-    closes = np.array([b["c"] for b in bars[-390:]], dtype=float)
-    vwap = round(float(np.mean(closes)) + basis, 2) if closes.size else display_spot
+    # True Volume-Weighted Average Price (VWAP = sum(TP * V) / sum(V))
+    sess_bars = bars[-390:]
+    if sess_bars:
+        tps = np.array([(b["h"] + b["l"] + b["c"]) / 3.0 for b in sess_bars], dtype=float)
+        vols = np.array([max(float(b.get("v", 1.0)), 1.0) for b in sess_bars], dtype=float)
+        vwap = round(float(np.sum(tps * vols) / np.sum(vols)) + basis, 2)
+    else:
+        vwap = display_spot
 
     # Key Zones
     cand_levels = {
@@ -186,17 +203,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     # Breadth & Risk-on / Risk-off
     breadth = compute_sector_breadth(eq_day, eq_15m, nq_price=display_spot, cfg=st.cfg)
-    spx_pts = macro_hist.get("SPX", [])
-    spx_ret = (spx_pts[-1]["value"] / spx_pts[0]["value"] - 1.0) if len(spx_pts) >= 2 else 0.004
-    ndx_ret = (spot / prev_close_px - 1.0) if prev_close_px > 0 else 0.006
+    with st._lock:
+        spx_spot = float(st.spots.get("SPX", 5980.0))
+        spx_prev = float(st.prev_close.get("SPX", spx_spot))
+    spx_ret = (spx_spot / spx_prev - 1.0) if spx_prev > 0 else 0.0
+    ndx_ret = (spot / prev_close_px - 1.0) if prev_close_px > 0 else 0.0
     tech_lead = compute_tech_leadership(ndx_ret, spx_ret)
 
-    macro_15m = {k: [p["value"] for p in v[-4:]] for k, v in macro_hist.items()}
+    macro_1m = {k: [p["value"] for p in v[-2:]] for k, v in macro_hist.items()}
+    macro_5m = {k: [p["value"] for p in v[-3:]] for k, v in macro_hist.items()}
+    macro_15m = {k: [p["value"] for p in v[-5:]] for k, v in macro_hist.items()}
     macro_d1 = {k: [p["value"] for p in v[-288:]] for k, v in macro_hist.items()}
+    roro_1m = compute_roro_score(macro_1m, macro_d1)
+    roro_5m = compute_roro_score(macro_5m, macro_d1)
     roro = compute_roro_score(macro_15m, macro_d1)
     synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="SPX")
 
-    # Macro direction table
+    # Macro direction table with distinct 1m, 5m, 15m, D1 horizons
     macro_direction = []
     for key, meta in st.cfg["macro_proxies"].items():
         pts = [p["value"] for p in macro_hist.get(key, [])]
@@ -204,8 +227,8 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             continue
         last_v = pts[-1]
         c1m = (last_v / pts[-2] - 1.0) * 100.0
-        c5m = (last_v / pts[-2] - 1.0) * 100.0
-        c15m = (last_v / pts[-4] - 1.0) * 100.0
+        c5m = (last_v / pts[-3] - 1.0) * 100.0
+        c15m = (last_v / pts[-5] - 1.0) * 100.0
         cd1 = (last_v / pts[0] - 1.0) * 100.0
         beta_info = synthetic_macro["betas"].get(key, {})
         macro_direction.append({
@@ -304,8 +327,8 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "flip_dist_live": flip_dist_live,
             "flip_dist_pub": flip_dist_pub,
             "macro_bias": {
-                "m1": roro["regime"],
-                "m5": roro["regime"],
+                "m1": roro_1m["regime"],
+                "m5": roro_5m["regime"],
                 "m15": roro["regime"],
             },
             "roro": roro,
