@@ -1,0 +1,56 @@
+{
+  "sectors": {
+    "Semis": {
+      "NVDA": 8.45,
+      "AVGO": 4.95,
+      "AMD": 1.65,
+      "MU": 0.95,
+      "ASML": 0.85,
+      "INTC": 0.72,
+      "TXN": 1.15,
+      "AMAT": 1.05,
+      "LRCX": 0.78
+    },
+    "Tecnologia": {
+      "AAPL": 8.95,
+      "MSFT": 8.10,
+      "CSCO": 1.55,
+      "PLTR": 1.25,
+      "PANW": 0.88,
+      "CRWD": 0.72,
+      "SHOP": 0.65,
+      "ADBE": 1.35
+    },
+    "Comunicação": {
+      "GOOGL": 5.20,
+      "META": 4.85,
+      "NFLX": 2.35
+    },
+    "Cons. discricionário": {
+      "AMZN": 5.45,
+      "TSLA": 3.40,
+      "BKNG": 1.10
+    },
+    "Cons. básico": {
+      "WMT": 2.65,
+      "COST": 2.55,
+      "PEP": 1.45,
+      "AMGN": 1.12,
+      "GILD": 0.82,
+      "LIN": 1.38
+    }
+  },
+  "megacaps": ["NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "META", "AVGO", "TSLA"],
+  "macro_proxies": {
+    "DXY": {"symbol": "UUP", "invert": false, "label": "DXY"},
+    "US02": {"symbol": "SHY", "invert": true, "label": "US02"},
+    "US10": {"symbol": "IEF", "invert": true, "label": "US10"},
+    "USDJPY": {"symbol": "FXY", "invert": true, "label": "USDJPY"},
+    "VIX": {"symbol": "$VIX", "invert": false, "label": "VIX"}
+  },
+  "secondary_assets": {
+    "XAU": {"etf": "GLD", "ratio": 10.85, "label": "Ouro (XAU/GLD)"},
+    "XAG": {"etf": "SLV", "ratio": 1.10, "label": "Prata (XAG/SLV)"},
+    "BTC": {"etf": "IBIT", "ratio": 1750.0, "label": "Bitcoin (BTC/IBIT)"}
+  }
+}
