@@ -193,21 +193,44 @@ def compute_exposures(
 
     net_gex = call_gex + put_gex
 
-    # Call Wall = argmax_K GEX_calls,K (must be strictly positive call GEX)
-    call_wall: float | None = None
-    if np.any(call_gex > 0):
-        idx = int(np.argmax(call_gex))
-        call_wall = float(uniq_k[idx])
+    # Structural strike-pinning capacity evaluated at S = K with T_wall >= 1/252:
+    # Call Wall & Put Wall stay anchored to genuine OI/gamma concentrations (QuanticoCap / SpotGamma)
+    # rather than sliding from strike to strike as live spot fluctuates.
+    T_wall = np.maximum(np.asarray(T, dtype=float), 1.0 / 252.0)
+    g_pin = compute_greeks_vectorized(K_arr, K_arr, T_wall, r, q, sigma, call_mask)
+    pin_gex_c = signs * oi_eff * multiplier * g_pin.gamma * (K_arr * K_arr) * 0.01
+    pin_call_gex = np.zeros(n_k, dtype=float)
+    pin_put_gex = np.zeros(n_k, dtype=float)
+    np.add.at(pin_call_gex, inv[call_mask], pin_gex_c[call_mask])
+    np.add.at(pin_put_gex, inv[~call_mask], pin_gex_c[~call_mask])
 
-    # Put Wall = argmin_K GEX_puts,K (most negative put GEX under classic -1 sign;
-    # if all put_gex >= 0 due to custom sign, pick argmax abs(put_gex))
+    in_band = (uniq_k >= S * 0.85) & (uniq_k <= S * 1.15) if S > 0 else np.ones(n_k, dtype=bool)
+    if not np.any(in_band):
+        in_band = np.ones(n_k, dtype=bool)
+
+    call_above = in_band & (uniq_k >= S) if S > 0 else in_band
+    call_wall: float | None = None
+    call_cand_above = np.where(call_above, pin_call_gex, -np.inf)
+    call_cand_band = np.where(in_band, pin_call_gex, -np.inf)
+    if np.any(call_cand_above > 0):
+        call_wall = float(uniq_k[int(np.argmax(call_cand_above))])
+    elif np.any(call_cand_band > 0):
+        call_wall = float(uniq_k[int(np.argmax(call_cand_band))])
+    elif np.any(call_gex > 0):
+        call_wall = float(uniq_k[int(np.argmax(call_gex))])
+
+    put_below = in_band & (uniq_k <= S) if S > 0 else in_band
     put_wall: float | None = None
-    if np.any(put_gex < 0):
-        idx = int(np.argmin(put_gex))
-        put_wall = float(uniq_k[idx])
+    put_cand_below = np.where(put_below, pin_put_gex, np.inf)
+    put_cand_band = np.where(in_band, pin_put_gex, np.inf)
+    if np.any(put_cand_below < 0):
+        put_wall = float(uniq_k[int(np.argmin(put_cand_below))])
+    elif np.any(put_cand_band < 0):
+        put_wall = float(uniq_k[int(np.argmin(put_cand_band))])
+    elif np.any(put_gex < 0):
+        put_wall = float(uniq_k[int(np.argmin(put_gex))])
     elif np.any(put_gex > 0):
-        idx = int(np.argmax(put_gex))
-        put_wall = float(uniq_k[idx])
+        put_wall = float(uniq_k[int(np.argmax(put_gex))])
 
     g_plus: float | None = float(uniq_k[int(np.argmax(net_gex))]) if np.any(net_gex > 0) else None
     g_minus: float | None = float(uniq_k[int(np.argmin(net_gex))]) if np.any(net_gex < 0) else None

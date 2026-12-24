@@ -132,6 +132,7 @@ export default function PainelOperacional({
 
   const [sparkWin, setSparkWin] = useState<"1h" | "4h" | "24h">("4h");
   const [sparkLive, setSparkLive] = useState(true);
+  const [positions, setPositions] = useState<"oi" | "oi_vol">("oi_vol");
   const [customizing, setCustomizing] = useState(false);
   const [zoomedPanel, setZoomedPanel] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(readLayout);
@@ -144,7 +145,7 @@ export default function PainelOperacional({
 
   const loadAll = useCallback(async () => {
     const [rSt, rSp, rFol] = await Promise.allSettled([
-      api.dashboardState(ticker, ticker, "oi"),
+      api.dashboardState(ticker, ticker, positions),
       api.dashboardSparklines(sparkWin),
       api.dashboardFolego(ticker),
     ]);
@@ -156,7 +157,7 @@ export default function PainelOperacional({
     }
     if (rSp.status === "fulfilled") setSparklines(rSp.value);
     if (rFol.status === "fulfilled") setFolego(rFol.value);
-  }, [ticker, sparkWin]);
+  }, [ticker, positions, sparkWin]);
 
   useEffect(() => {
     loadAll();
@@ -166,7 +167,7 @@ export default function PainelOperacional({
     }, sparkLive ? 2000 : 8000);
 
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}/ws/dashboard?ticker=${encodeURIComponent(ticker)}&unit=${encodeURIComponent(ticker)}`;
+    const wsUrl = `${proto}//${window.location.host}/ws/dashboard?ticker=${encodeURIComponent(ticker)}&unit=${encodeURIComponent(ticker)}&positions=${encodeURIComponent(positions)}`;
     let ws: WebSocket | null = null;
     let closed = false;
     let reconnectTimer: number | null = null;
@@ -372,7 +373,7 @@ export default function PainelOperacional({
       />
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             {unitOptions.length > 1 && (
               <>
                 <span className="op-muted" style={{ fontSize: 11 }}>Unidade (todos os painéis):</span>
@@ -388,6 +389,23 @@ export default function PainelOperacional({
                 ))}
               </>
             )}
+            <span className="op-muted" style={{ fontSize: 11, marginLeft: 8 }}>Base Walls:</span>
+            <button
+              type="button"
+              className={`op-pill ${positions === "oi_vol" ? "active" : ""}`}
+              onClick={() => setPositions("oi_vol")}
+              title="Open Interest + Volume intradiário (0DTE / fluxo institucional)"
+            >
+              OI + Vol
+            </button>
+            <button
+              type="button"
+              className={`op-pill ${positions === "oi" ? "active" : ""}`}
+              onClick={() => setPositions("oi")}
+              title="Apenas Open Interest oficial do fechamento anterior"
+            >
+              OI
+            </button>
           </div>
           <div style={{ display: "flex", gap: 6 }}>
             <button

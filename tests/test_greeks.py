@@ -70,6 +70,30 @@ def test_call_wall_and_put_wall_labels_never_swap(dte_days: float):
     assert exp.g_minus == 21050.0
 
 
+def test_walls_remain_stable_across_intraday_spot_moves():
+    """Call Wall stays >= spot (resistance) and Put Wall <= spot (support) without chasing ticks."""
+    strikes = np.array([677.0, 678.0, 679.0, 680.0, 681.0, 683.0])
+    K = np.concatenate([strikes, strikes])
+    is_call = np.array([True] * 6 + [False] * 6)
+    call_oi = np.array([500.0, 800.0, 1200.0, 9000.0, 25000.0, 4000.0])
+    put_oi = np.array([28000.0, 6000.0, 3000.0, 7000.0, 900.0, 200.0])
+    oi = np.concatenate([call_oi, put_oi])
+    T = np.full(12, 0.25 / 365.0)
+    sigma = np.full(12, 0.20)
+
+    # Inside the [677, 681] corridor, both walls remain locked at 677 and 681 regardless of tick noise
+    for spot_tick in (677.26, 678.80, 679.50, 680.95):
+        exp = compute_exposures(spot_tick, K, T, sigma, oi, is_call)
+        assert exp.call_wall == 681.0
+        assert exp.put_wall == 677.0
+
+    # When spot breaks above 681 (e.g. 682.34), Call Wall steps up to the next overhead call wall (683)
+    exp_brk = compute_exposures(682.34, K, T, sigma, oi, is_call)
+    assert exp_brk.call_wall == 683.0
+    assert exp_brk.put_wall == 677.0
+    assert exp_brk.put_wall <= 682.34 <= exp_brk.call_wall
+
+
 def test_gamma_flip_brent_and_max_pain():
     S0 = 21200.0
     K = np.array([20800.0, 21500.0, 20800.0, 21500.0])
