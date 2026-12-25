@@ -55,12 +55,12 @@ export default function NasdaqHeatmap({ state }: Props) {
     <div className="op-card" style={{ overflow: "auto" }}>
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> Mapa de calor · Nasdaq 100 (29 ações)
+          <span className="op-drag-dots">⋮⋮</span> Mapa de calor · Nasdaq 100 · 29 ações
         </span>
         <span className="op-muted" style={{ fontFamily: "JetBrains Mono", fontSize: 10 }}>
           {hovered
             ? `${hovered.ticker} (${hovered.sector}) · peso ${hovered.weight.toFixed(1)}% · ${hovered.change_pct >= 0 ? "+" : ""}${hovered.change_pct.toFixed(2)}%`
-            : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
+            : `${state.breadth.coverage_weight_pct.toFixed(0)}% do índice`}
         </span>
       </div>
 

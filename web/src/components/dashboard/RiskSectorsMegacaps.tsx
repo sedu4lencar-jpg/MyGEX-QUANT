@@ -26,7 +26,10 @@ export default function RiskSectorsMegacaps({ state }: Props) {
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> RISCO, SETORES E MEGACAPS
+          <span className="op-drag-dots">⋮⋮</span> RISCO, SETORES E MEGACAPS{" "}
+          <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 10 }}>
+            · valores e sinais médios das ações e índices que puxam no tape · % desde o fechamento anterior · só no pregão regular
+          </span>
         </span>
         <div className="op-toolbar-group">
           <button type="button" className="op-pill" title="Zoom in escala setorial" onClick={() => setYScaleFactor((f) => Math.max(0.25, f * 0.7))}>+</button>
@@ -39,7 +42,10 @@ export default function RiskSectorsMegacaps({ state }: Props) {
       <div className="op-risk-grid">
         {/* Col 1: Gauge + 5-asset table side by side */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0, overflow: "auto" }}>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}>
+          <div
+            style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}
+            title={roro.absorption_ratio != null ? `β EWMA vs SPX · Absorption Ratio: ${Math.round(roro.absorption_ratio * 100)}%` : undefined}
+          >
             <svg viewBox="0 0 140 84" style={{ width: 96, height: 60 }}>
               <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
               <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
@@ -52,11 +58,6 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             <div style={{ fontSize: 11, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
               {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
             </div>
-            {roro.absorption_ratio != null && (
-              <div className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", marginTop: 2 }} title="Fração da variância macro explicada pelo 1º componente (PCA) · β EWMA vs SPX">
-                β EWMA · AR {Math.round(roro.absorption_ratio * 100)}%
-              </div>
-            )}
           </div>
 
           <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
@@ -94,9 +95,9 @@ export default function RiskSectorsMegacaps({ state }: Props) {
 
         {/* Col 2: Setores do Nasdaq (interactive chart + table) */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "auto", minWidth: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
-            <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· peso cap.</span></span>
-            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4, gap: 6 }}>
+            <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· índices sintéticos — ações ponderadas por valor de mercado · % desde o fechamento</span></span>
+            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", whiteSpace: "nowrap" }}>
               {activeSector ? `${activeSector.sector}: ${activeSector.day_pct >= 0 ? "+" : ""}${activeSector.day_pct.toFixed(2)}%` : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
             </span>
           </div>
@@ -144,7 +145,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
                   <th>Setor</th>
                   <th>DIA</th>
                   <th>15M</th>
-                  <th>PTS NQ</th>
+                  <th>= PTS NQ</th>
                 </tr>
               </thead>
               <tbody>
@@ -175,15 +176,15 @@ export default function RiskSectorsMegacaps({ state }: Props) {
           </div>
           <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131" }} className="op-muted">
             soma dos 5 setores = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)} pts</strong>
-            {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong>
+            {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong> desde o fechamento das ações
           </div>
         </div>
 
         {/* Col 3: Megacaps */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0, overflow: "auto" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700 }}>
-            <span>Megacaps</span>
-            <span>
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700, gap: 6 }}>
+            <span>Megacaps <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· variação · só no pregão regular · % desde o fechamento</span></span>
+            <span style={{ whiteSpace: "nowrap" }}>
               <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
             </span>
           </div>

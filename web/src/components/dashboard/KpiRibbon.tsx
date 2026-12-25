@@ -18,10 +18,10 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
   const leadCls = kpis.tech_leadership_pp >= 0 ? "op-pos" : "op-neg";
   const leadDesc =
     kpis.tech_leadership_pp >= 0.25
-      ? "Tech liderando o movimento"
+      ? "tech liderando o movimento"
       : kpis.tech_leadership_pp <= -0.25
-      ? "Tech atrasada vs SPX"
-      : "Sem liderança clara · tech recuperando";
+      ? "tech atrasada vs SPX"
+      : "sem liderança clara · ↗ tech recuperando";
   const decimals = kpis.spot >= 1000 ? 1 : 2;
 
   return (
@@ -81,8 +81,8 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
         </div>
         <div className="op-kpi-sub">
           {isPosGamma
-            ? "Amortecedor: tende a segurar e fazer range"
-            : "Acelerador: tende a amplificar movimentos"}
+            ? "amortecedor · tende a segurar e fazer range"
+            : "acelerador · tende a ampliar movimentos"}
         </div>
       </div>
 
@@ -96,7 +96,7 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
             : "—"}
         </div>
         <div className="op-kpi-sub">
-          ao vivo {fmtNum(kpis.flip_live, 2)} · pub. {fmtNum(kpis.flip_pub, 2)}
+          zero gamma {fmtNum(kpis.flip_live, 2)} · {(kpis.flip_dist_live ?? 0) >= 0 ? "acima" : "abaixo"} · pub. {fmtNum(kpis.flip_pub, 2)}
         </div>
       </div>
 
@@ -114,7 +114,9 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           ).map(([lbl, reg]) => (
             <div key={lbl}>
               <span className="op-muted">{lbl}:</span>{" "}
-              <span className={reg === "Risk-on" ? "op-pos" : reg === "Risk-off" ? "op-neg" : "op-warn"}>{reg}</span>
+              <span className={reg === "Risk-on" ? "op-pos" : reg === "Risk-off" ? "op-neg" : "op-warn"}>
+                {reg === "Neutro" ? "Macro misto" : reg}
+              </span>
             </div>
           ))}
         </div>
@@ -131,15 +133,12 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           {kpis.roro.score >= 0 ? `+${kpis.roro.score}` : kpis.roro.score}{" "}
           <span style={{ fontSize: 12 }} className="op-muted">{kpis.roro.regime}</span>
         </div>
-        <div className="op-kpi-sub" title="Score ponderado por covariância/beta EWMA vs SPX e acoplamento PCA (Absorption Ratio)">
-          {kpis.roro.absorption_ratio != null
-            ? `β EWMA · AR ${Math.round(kpis.roro.absorption_ratio * 100)}% · `
-            : ""}
+        <div className="op-kpi-sub" title={kpis.roro.absorption_ratio != null ? `β EWMA · AR ${Math.round(kpis.roro.absorption_ratio * 100)}% (PCA acoplamento)` : undefined}>
           {kpis.roro.regime === "Risk-on"
-            ? "fluxo pró-risco"
+            ? "apetite a risco"
             : kpis.roro.regime === "Risk-off"
-            ? "aversão / hedge ativo"
-            : "macro misto / desacoplado"}
+            ? "aversão a risco"
+            : "neutro"}
         </div>
       </div>
 

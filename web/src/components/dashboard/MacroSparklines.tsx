@@ -193,8 +193,8 @@ export default function MacroSparklines({ data, windowVal, liveMode, onChangeWin
   return (
     <div className="op-card">
       <div className="op-card-header">
-        <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> DÓLAR, JUROS E VIX <span className="op-muted" style={{ fontWeight: 400 }}>· arraste p/ rolar · +/- p/ zoom · juros invertidos</span>
+        <span className="op-drag-handle" title="Arraste p/ rolar · +/- p/ zoom">
+          <span className="op-drag-dots">⋮⋮</span> DÓLAR, JUROS E VIX <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>· clique p/ ampliar · juros invertidos no preço de T-Note (subindo = juro caindo)</span>
         </span>
         <div className="op-toolbar-group">
           {(["1h", "4h", "24h"] as const).map((w) => (

@@ -69,7 +69,10 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span className="op-drag-dots">⋮⋮</span> Mapa do dia ({unit ?? state.unit}) · {published_label} × AO VIVO
+          <span className="op-drag-dots">⋮⋮</span> Mapa do dia ({unit ?? state.unit}){" "}
+          <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 10 }}>
+            · prévia ~09:34 BRT com a 1ª onda · oficial 11:29 BRT · congelado até a próxima publicação
+          </span>
           {unitOptions && unitOptions.length > 1 && onSelectUnit && (
             <span style={{ display: "inline-flex", gap: 3 }}>
               {unitOptions.map((u) => (
@@ -108,6 +111,7 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
           <div className={day_map.from_open_pts >= 0 ? "op-pos" : "op-neg"}>
             {day_map.from_open_pts >= 0 ? "+" : ""}{day_map.from_open_pts.toFixed(cmpDec)}
           </div>
+          <div className="op-muted" style={{ fontSize: 8.5 }}>ganho ou recuo</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>EM já coberto</div>
@@ -116,13 +120,14 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Straddle restante</div>
           <div>±{day_map.straddle_remaining.toFixed(cmpDec)}</div>
+          <div className="op-muted" style={{ fontSize: 8.5 }}>rest. no pregão atual</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Overnight</div>
           <div>{day_map.overnight_low.toFixed(priceDec)}–{day_map.overnight_high.toFixed(priceDec)}</div>
         </div>
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
-          <div className="op-muted" style={{ fontSize: 9 }}>Flip pub → vivo</div>
+          <div className="op-muted" style={{ fontSize: 9 }}>Flip pub. → ao vivo</div>
           <div>{day_map.flip_pub != null ? day_map.flip_pub.toFixed(priceDec) : "—"} → {day_map.flip_live != null ? day_map.flip_live.toFixed(priceDec) : "—"}</div>
         </div>
       </div>
@@ -137,9 +142,9 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
           <table className="op-table">
             <thead>
               <tr>
-                <th>Nível</th>
+                <th>NÍVEL</th>
                 <th>{published_label}</th>
-                <th>AO VIVO</th>
+                <th>MERCADO</th>
                 <th>Δ</th>
               </tr>
             </thead>
