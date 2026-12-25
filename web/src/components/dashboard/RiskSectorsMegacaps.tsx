@@ -52,6 +52,11 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             <div style={{ fontSize: 11, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
               {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
             </div>
+            {roro.absorption_ratio != null && (
+              <div className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", marginTop: 2 }} title="Fração da variância macro explicada pelo 1º componente (PCA) · β EWMA vs SPX">
+                β EWMA · AR {Math.round(roro.absorption_ratio * 100)}%
+              </div>
+            )}
           </div>
 
           <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
@@ -66,7 +71,14 @@ export default function RiskSectorsMegacaps({ state }: Props) {
               </thead>
               <tbody>
                 {roro.contributions.map((c) => (
-                  <tr key={c.asset}>
+                  <tr
+                    key={c.asset}
+                    title={
+                      c.beta != null && c.corr != null
+                        ? `${c.label} · β EWMA vs SPX: ${c.beta.toFixed(2)} · ρ: ${c.corr.toFixed(2)} · peso: ${(c.weight ?? 1).toFixed(2)}`
+                        : c.label
+                    }
+                  >
                     <td style={{ whiteSpace: "nowrap" }}>{c.label}</td>
                     <td className={c.z_15m >= 0 ? "op-pos" : "op-neg"}>{c.z_15m.toFixed(2)}σ</td>
                     <td className={c.z_d1 >= 0 ? "op-pos" : "op-neg"}>{c.z_d1.toFixed(2)}σ</td>

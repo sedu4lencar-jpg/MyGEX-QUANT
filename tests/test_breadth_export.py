@@ -66,3 +66,47 @@ def test_covariance_and_negative_beta():
     }, benchmark_key="SPX")
     assert "VIX" in syn["negative_beta_assets"]
     assert abs(sum(syn["covariance"]["min_var_weights"].values()) - 1.0) < 1e-3
+
+
+def test_roro_ewma_beta_and_absorption_ratio():
+    import numpy as np
+
+    rng = np.random.default_rng(7)
+    # 40-step macro factor where SPX rises, VIX & DXY fall (negative beta), and US10 empirically co-moves positively with SPX
+    n = 40
+    f = rng.normal(0.001, 0.004, size=n)
+    f[-3:] = 0.009  # strong risk-on finish
+
+    def build_series(start: float, beta: float, noise_sd: float = 0.0004) -> list[float]:
+        px = [start]
+        for k in range(n):
+            r = beta * f[k] + float(rng.normal(0.0, noise_sd))
+            px.append(round(px[-1] * float(np.exp(r)), 4))
+        return px
+
+    d1_map = {
+        "SPX": build_series(5900.0, 1.0, 0.0001),
+        "VIX": build_series(18.0, -3.5, 0.002),
+        "USDJPY": build_series(154.0, 0.8, 0.0004),
+        "US10": build_series(4.40, 1.2, 0.0004),  # empirically positive beta vs SPX here
+        "DXY": build_series(105.0, -0.7, 0.0004),
+    }
+    short_map = {k: v[-4:] for k, v in d1_map.items()}
+    res = compute_roro_score(short_map, d1_map, horizon_step_ratio=3.0)
+
+    assert res["model"] == "ewma_cov_beta"
+    assert res["absorption_ratio"] > 0.65
+    assert res["regime"] == "Risk-on"
+    us10_row = next(c for c in res["contributions"] if c["asset"] == "US10")
+    vix_row = next(c for c in res["contributions"] if c["asset"] == "VIX")
+    assert us10_row["sign"] == 1
+    assert us10_row["beta"] > 0.5
+    assert vix_row["sign"] == -1
+    assert vix_row["beta"] < -1.0
+
+    # Tiny 2-point wiggle vs larger EWMA volatility must stay ~0σ (no +-0.707 artifact)
+    tiny_short = {k: [v[-1], round(v[-1] * 1.00001, 6)] for k, v in d1_map.items()}
+    res_tiny = compute_roro_score(tiny_short, d1_map, horizon_step_ratio=0.2)
+    spx_tiny = next(c for c in res_tiny["contributions"] if c["asset"] == "SPX")
+    assert abs(spx_tiny["z_15m"]) < 0.1
+

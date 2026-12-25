@@ -30,6 +30,9 @@ export interface DashboardState {
       min_score: number;
       max_score: number;
       regime: string;
+      model?: string;
+      absorption_ratio?: number;
+      turbulence?: number;
       contributions: Array<{
         asset: string;
         label: string;
@@ -37,6 +40,9 @@ export interface DashboardState {
         z_15m: number;
         z_d1: number;
         contribution: number;
+        beta?: number;
+        corr?: number;
+        weight?: number;
       }>;
     };
     tech_leadership_pp: number;

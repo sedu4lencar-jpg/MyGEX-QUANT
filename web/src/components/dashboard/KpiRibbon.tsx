@@ -105,9 +105,18 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           <span>Viés Macro</span>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 11, fontFamily: "JetBrains Mono" }}>
-          <div><span className="op-muted">1m:</span> <span className={roroCls}>{kpis.macro_bias.m1}</span></div>
-          <div><span className="op-muted">5m:</span> <span className={roroCls}>{kpis.macro_bias.m5}</span></div>
-          <div><span className="op-muted">15m:</span> <span className={roroCls}>{kpis.macro_bias.m15}</span></div>
+          {(
+            [
+              ["1m", kpis.macro_bias.m1],
+              ["5m", kpis.macro_bias.m5],
+              ["15m", kpis.macro_bias.m15],
+            ] as const
+          ).map(([lbl, reg]) => (
+            <div key={lbl}>
+              <span className="op-muted">{lbl}:</span>{" "}
+              <span className={reg === "Risk-on" ? "op-pos" : reg === "Risk-off" ? "op-neg" : "op-warn"}>{reg}</span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -122,12 +131,15 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           {kpis.roro.score >= 0 ? `+${kpis.roro.score}` : kpis.roro.score}{" "}
           <span style={{ fontSize: 12 }} className="op-muted">{kpis.roro.regime}</span>
         </div>
-        <div className="op-kpi-sub">
+        <div className="op-kpi-sub" title="Score ponderado por covariância/beta EWMA vs SPX e acoplamento PCA (Absorption Ratio)">
+          {kpis.roro.absorption_ratio != null
+            ? `β EWMA · AR ${Math.round(kpis.roro.absorption_ratio * 100)}% · `
+            : ""}
           {kpis.roro.regime === "Risk-on"
-            ? "VIX ↓ · Dólar ↓ · apetite a risco"
+            ? "fluxo pró-risco"
             : kpis.roro.regime === "Risk-off"
-            ? "VIX ↑ · Dólar ↑ · aversão a risco"
-            : "Dólar / Juros / VIX mistos"}
+            ? "aversão / hedge ativo"
+            : "macro misto / desacoplado"}
         </div>
       </div>
 

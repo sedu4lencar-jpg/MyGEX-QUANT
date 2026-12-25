@@ -265,26 +265,58 @@ def compute_tech_leadership(ndx_return: float, spx_return: float) -> float:
     return round((float(ndx_return) - float(spx_return)) * 100.0, 2)
 
 
-def _zscore_last(series: list[float]) -> float:
-    if len(series) < 2:
-        return 0.0
-    arr = np.asarray(series, dtype=float)
-    std = float(np.std(arr, ddof=1))
-    if std <= 1e-9:
-        return 0.0
-    return float((arr[-1] - np.mean(arr)) / std)
+def _ewma_weights(n: int, lam: float = 0.94) -> np.ndarray:
+    if n <= 0:
+        return np.array([], dtype=float)
+    w = np.power(lam, np.arange(n - 1, -1, -1, dtype=float))
+    s = float(np.sum(w))
+    return (w / s) if s > 0 else np.full(n, 1.0 / n, dtype=float)
+
+
+def _ewma_beta_stats(
+    asset_returns: np.ndarray,
+    bench_returns: np.ndarray,
+    lam: float = 0.94,
+) -> tuple[float, float, float]:
+    """Return (sigma_ewma, beta_vs_bench, corr_vs_bench) for a return vector."""
+    n = min(asset_returns.size, bench_returns.size)
+    if n < 2:
+        r = asset_returns
+        rms = float(np.sqrt(np.mean(r * r))) if r.size > 0 else 0.0
+        return max(rms, 1e-5), 0.0, 0.0
+
+    ra = asset_returns[-n:]
+    rm = bench_returns[-n:]
+    w = _ewma_weights(n, lam=lam)
+    mu_a = float(np.sum(w * ra))
+    mu_m = float(np.sum(w * rm))
+    da = ra - mu_a
+    dm = rm - mu_m
+
+    var_a = float(np.sum(w * da * da))
+    var_m = float(np.sum(w * dm * dm))
+    cov_am = float(np.sum(w * da * dm))
+
+    rms_a = float(np.sqrt(float(np.sum(w * ra * ra))))
+    sig_a = max(float(np.sqrt(max(var_a, 0.0))), 0.5 * rms_a, 1e-5)
+
+    beta = (cov_am / var_m) if var_m > 1e-16 else 0.0
+    denom = float(np.sqrt(max(var_a * var_m, 0.0)))
+    corr = float(np.clip(cov_am / denom, -1.0, 1.0)) if denom > 1e-16 else 0.0
+    return sig_a, float(beta), corr
 
 
 def compute_roro_score(
     macro_series_15m: Mapping[str, list[float]],
     macro_series_d1: Mapping[str, list[float]],
+    horizon_step_ratio: float | None = None,
+    lam: float = 0.94,
 ) -> dict:
-    """Compute Risk-on / Risk-off integer score from normalized 15m + D1 z-scores of:
-      - SPX (+)
-      - VIX (-)
-      - USDJPY (+)
-      - US10 (-)
-      - DXY (-)
+    """Compute Risk-on / Risk-off score (-10..+10) using real cross-asset quant estimators:
+      - Log-returns standardized by EWMA volatility (RiskMetrics lambda=0.94)
+      - Empirical EWMA Beta & Pearson correlation vs SPX (with structural prior shrinkage on small samples)
+      - PCA Absorption Ratio (share of total variance explained by PC1) as regime-coupling filter
+      - Mahalanobis Turbulence index for cross-asset covariance anomaly detection
     """
     specs = [
         ("SPX", "S&P 500", 1),
@@ -293,22 +325,103 @@ def compute_roro_score(
         ("US10", "T-Note 10Y", -1),
         ("DXY", "DXY", -1),
     ]
+
+    d1_rets: dict[str, np.ndarray] = {}
+    for key, _, _ in specs:
+        pts = list(macro_series_d1.get(key, []))
+        if len(pts) >= 2:
+            d1_rets[key] = log_returns(pts)
+
+    bench_rets = d1_rets.get("SPX", np.array([], dtype=float))
+
+    # Build EWMA covariance / correlation matrix across available assets for PCA Absorption Ratio & Turbulence
+    aligned_keys = [k for k, _, _ in specs if k in d1_rets and d1_rets[k].size >= 6]
+    absorption_ratio = 0.5
+    turbulence = 1.0
+    min_aligned = min((d1_rets[k].size for k in aligned_keys), default=0)
+
+    if len(aligned_keys) >= 3 and min_aligned >= 10:
+        mat = np.vstack([d1_rets[k][-min_aligned:] for k in aligned_keys])  # (N, T)
+        w = _ewma_weights(min_aligned, lam=lam)
+        mu = np.sum(mat * w[None, :], axis=1, keepdims=True)
+        centered = mat - mu
+        cov = (centered * w[None, :]) @ centered.T
+        stds = np.sqrt(np.maximum(np.diag(cov), 1e-16))
+        corr_mat = np.clip(cov / np.outer(stds, stds), -1.0, 1.0)
+        eigs = np.linalg.eigvalsh(corr_mat)
+        eig_sum = float(np.sum(np.maximum(eigs, 0.0)))
+        if eig_sum > 1e-12:
+            absorption_ratio = float(np.clip(np.max(eigs) / eig_sum, 0.0, 1.0))
+
+        # Mahalanobis turbulence of latest return step: (1/N) * (r_t - mu)^T Sigma^-1 (r_t - mu)
+        ridge = np.eye(len(aligned_keys)) * max(float(np.mean(np.diag(cov))) * 1e-3, 1e-10)
+        inv_cov = np.linalg.pinv(cov + ridge)
+        latest_dev = centered[:, -1]
+        turbulence = float(max(0.0, (latest_dev.T @ inv_cov @ latest_dev) / len(aligned_keys)))
+
     contributions = []
-    total = 0
-    for key, label, sign in specs:
-        z_15m = _zscore_last(list(macro_series_15m.get(key, [])))
-        z_d1 = _zscore_last(list(macro_series_d1.get(key, [])))
-        combined = sign * (0.6 * z_15m + 0.4 * z_d1)
+    raw_sum = 0.0
+    for key, label, prior_sign in specs:
+        p_short = list(macro_series_15m.get(key, []))
+        p_d1 = list(macro_series_d1.get(key, []))
+        r_a = d1_rets.get(key, np.array([], dtype=float))
+
+        if key == "SPX":
+            sig_a, _, _ = _ewma_beta_stats(r_a, r_a, lam=lam)
+            beta, corr = 1.0, 1.0
+        else:
+            ref = bench_rets if bench_rets.size >= 2 else r_a
+            sig_a, beta, corr = _ewma_beta_stats(r_a, ref, lam=lam)
+
+        n_eff = min(r_a.size, bench_rets.size) if bench_rets.size >= 2 else r_a.size
+
+        # Horizon-consistent standardized log-returns (eliminates 2-point +-0.707 artifact)
+        if len(p_short) >= 2 and p_short[0] > 0 and p_short[-1] > 0:
+            ret_short = float(np.log(max(p_short[-1], 1e-12) / max(p_short[0], 1e-12)))
+            k_eff = max(0.2, float(horizon_step_ratio)) if horizon_step_ratio is not None else max(1.0, float(len(p_short) - 1))
+            z_short = float(np.clip(ret_short / (sig_a * np.sqrt(k_eff)), -5.0, 5.0))
+        else:
+            z_short = 0.0
+
+        if len(p_d1) >= 2 and p_d1[0] > 0 and p_d1[-1] > 0:
+            ret_d1 = float(np.log(max(p_d1[-1], 1e-12) / max(p_d1[0], 1e-12)))
+            k_d1 = max(1.0, float(len(p_d1) - 1))
+            z_d1 = float(np.clip(ret_d1 / (sig_a * np.sqrt(k_d1)), -5.0, 5.0))
+        else:
+            z_d1 = 0.0
+
+        # Empirical Beta orientation + correlation weighting when sample is sufficient
+        if key == "SPX":
+            eff_sign = 1
+            weight = 1.0
+        elif n_eff >= 15 and abs(corr) >= 0.15:
+            eff_sign = 1 if beta >= 0 else -1
+            weight = float(np.clip(abs(corr) / 0.35, 0.25, 1.35))
+        elif n_eff >= 15:
+            eff_sign = prior_sign
+            weight = float(max(0.15, abs(corr) / 0.35))
+        else:
+            eff_sign = prior_sign
+            weight = 1.0
+
+        combined = eff_sign * weight * (0.6 * z_short + 0.4 * z_d1)
         contrib = int(np.clip(np.round(combined), -2, 2))
-        total += contrib
+        raw_sum += combined
         contributions.append({
             "asset": key,
             "label": label,
-            "sign": sign,
-            "z_15m": round(z_15m, 2),
+            "sign": eff_sign,
+            "z_15m": round(z_short, 2),
             "z_d1": round(z_d1, 2),
             "contribution": contrib,
+            "beta": round(beta, 3),
+            "corr": round(corr, 3),
+            "weight": round(weight, 2),
         })
+
+    # Scale composite score by PCA Absorption Ratio coupling strength when full macro panel exists
+    ar_scale = float(np.clip((absorption_ratio - 0.22) / 0.33, 0.50, 1.10)) if min_aligned >= 15 else 1.0
+    total = int(np.clip(np.round(sum(c["contribution"] for c in contributions) * ar_scale), -10, 10))
 
     if total <= -2:
         regime = "Risk-off"
@@ -322,5 +435,8 @@ def compute_roro_score(
         "min_score": -10,
         "max_score": 10,
         "regime": regime,
+        "model": "ewma_cov_beta",
+        "absorption_ratio": round(absorption_ratio, 3),
+        "turbulence": round(turbulence, 3),
         "contributions": contributions,
     }
