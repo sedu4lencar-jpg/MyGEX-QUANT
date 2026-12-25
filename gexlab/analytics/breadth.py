@@ -390,16 +390,20 @@ def compute_roro_score(
         else:
             z_d1 = 0.0
 
-        # Empirical Beta orientation + correlation weighting when sample is sufficient
+        # Empirical Beta orientation + correlation weighting when sample is sufficient.
+        # SPX (+1) and VIX (-1) have hard structural signs; DXY, US10, USDJPY adapt only with statistically significant correlation.
         if key == "SPX":
             eff_sign = 1
             weight = 1.0
-        elif n_eff >= 15 and abs(corr) >= 0.15:
+        elif key == "VIX":
+            eff_sign = -1
+            weight = float(np.clip(abs(corr) / 0.35, 0.45, 1.35)) if n_eff >= 15 else 1.0
+        elif n_eff >= 30 and abs(corr) >= 0.30:
             eff_sign = 1 if beta >= 0 else -1
-            weight = float(np.clip(abs(corr) / 0.35, 0.25, 1.35))
+            weight = float(np.clip(abs(corr) / 0.35, 0.35, 1.35))
         elif n_eff >= 15:
             eff_sign = prior_sign
-            weight = float(max(0.15, abs(corr) / 0.35))
+            weight = float(np.clip(abs(corr) / 0.35, 0.25, 1.25))
         else:
             eff_sign = prior_sign
             weight = 1.0

@@ -199,6 +199,15 @@ except Exception as _e:  # noqa: BLE001
 from gexlab.api.routes_dashboard import router as _dashboard_router
 app.include_router(_dashboard_router)
 
+@app.middleware("http")
+async def _no_cache_html(request: Request, call_next):
+    response = await call_next(request)
+    ct = response.headers.get("content-type", "")
+    if ct.startswith("text/html"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 _dist = config.ROOT / "web" / "dist"
 if _dist.is_dir():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="web")
