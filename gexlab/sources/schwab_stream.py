@@ -158,7 +158,7 @@ class HybridMarketState:
                 self.equities_15m[t] = r_15m
 
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
-        # Generate 24h (288 x 5m points) of macro sparklines
+        # Generate 5 days (1440 x 5m points) of macro history for multi-day covariance/beta
         macro_bases = {
             "DXY": 106.4,
             "US02": 4.28,
@@ -171,8 +171,8 @@ class HybridMarketState:
             pts = []
             val = base
             vol = base * 0.0012 if key != "VIX" else 0.18
-            for i in range(288):
-                ts = (now - timedelta(minutes=5 * (287 - i))).isoformat()
+            for i in range(1440):
+                ts = (now - timedelta(minutes=5 * (1439 - i))).isoformat()
                 val = max(val + float(rng.normal(0, vol)), 0.1)
                 pts.append({"ts": ts, "value": round(val, 4)})
             self.macro_history[key] = pts
@@ -207,13 +207,13 @@ class HybridMarketState:
                 self.spots["NQ"] = round(px + 75.0, 2)
             elif tk == "SPX":
                 self.spots["ES"] = round(px + 22.0, 2)
-                # Sync macro_history["SPX"] with the last 288 5m points from SPX M1 bars
+                # Sync macro_history["SPX"] with up to 1440 5m points (~5 days) from SPX M1 bars
                 self.macro_history["SPX"] = [
                     {
                         "ts": datetime.fromtimestamp(b["time"], tz=timezone.utc).isoformat(),
                         "value": b["c"],
                     }
-                    for b in bars[-1440::5]
+                    for b in bars[::5][-1440:]
                 ]
 
         # Build initial chains for NDX, SPX, GLD, SLV, IBIT
@@ -575,10 +575,13 @@ class HybridMarketState:
             "IBIT": "IBIT",
         }
         etf_macro_map = {
-            "UUP": ("DXY", False),
-            "SHY": ("US02", True),
-            "IEF": ("US10", True),
-            "FXY": ("USDJPY", True),
+            "UUP": ("DXY", "direct", 0.0),
+            "SHY": ("US02", "duration", 1.9),
+            "IEF": ("US10", "duration", 7.5),
+            "FXY": ("USDJPY", "reciprocal", 0.0),
+            "/DX": ("DXY", "direct", 0.0),
+            "/ZT": ("US02", "duration", 1.9),
+            "/ZN": ("US10", "duration", 6.5),
         }
 
         with self._lock:
@@ -593,18 +596,6 @@ class HybridMarketState:
                 else:
                     self.equities_15m[key] = day_r - anc[1]
 
-            def _upsert_macro_pt(mkey: str, val: float) -> None:
-                pts = self.macro_history.setdefault(mkey, [])
-                rounded = round(val, 4)
-                min_prefix = now_iso[:16]
-                if pts and str(pts[-1].get("ts", ""))[:16] == min_prefix:
-                    pts[-1]["ts"] = now_iso
-                    pts[-1]["value"] = rounded
-                else:
-                    pts.append({"ts": now_iso, "value": rounded})
-                    if len(pts) > 1500:
-                        del pts[0]
-
             if px is not None:
                 if key in sym_to_tk:
                     tk_key = sym_to_tk[key]
@@ -613,11 +604,11 @@ class HybridMarketState:
                     if net_pct is not None and abs(float(net_pct)) > 1e-9:
                         self.prev_close[tk_key] = round(px / (1.0 + float(net_pct) / 100.0), 4)
                     if tk_key == "SPX":
-                        _upsert_macro_pt("SPX", px)
+                        self._upsert_macro_point_locked("SPX", px, now_iso)
                 elif key == "$VIX":
-                    _upsert_macro_pt("VIX", px)
+                    self._upsert_macro_point_locked("VIX", px, now_iso)
                 elif key in etf_macro_map:
-                    m_alias, invert = etf_macro_map[key]
+                    m_alias, mode, dur = etf_macro_map[key]
                     pts = self.macro_history.setdefault(m_alias, [])
                     anc = self._etf_macro_anchor.get(key)
                     if anc is None:
@@ -627,13 +618,65 @@ class HybridMarketState:
                     else:
                         etf0, mac0 = anc
                         rel = (px / etf0) if etf0 > 0 else 1.0
-                        scaled = mac0 * (2.0 - rel if invert else rel)
-                    _upsert_macro_pt(m_alias, scaled)
+                        if mode == "duration" and dur > 0:
+                            scaled = max(mac0 - ((rel - 1.0) * 100.0) / dur, 0.05)
+                        elif mode == "reciprocal" and rel > 0:
+                            scaled = mac0 / rel
+                        else:
+                            scaled = mac0 * rel
+                    self._upsert_macro_point_locked(m_alias, scaled, now_iso)
                 elif key == "$TNX":
-                    _upsert_macro_pt("US10", px / 10.0)
+                    self._upsert_macro_point_locked("US10", px / 10.0, now_iso)
 
             if stamp_ws:
                 self.status.last_ws_msg_ts = now_iso
+
+    def _upsert_macro_point_locked(self, mkey: str, val: float, now_iso: str | None = None) -> None:
+        iso = now_iso or datetime.now(timezone.utc).isoformat()
+        pts = self.macro_history.setdefault(mkey, [])
+        rounded = round(float(val), 4)
+        min_prefix = iso[:16]
+        if pts and str(pts[-1].get("ts", ""))[:16] == min_prefix:
+            pts[-1]["ts"] = iso
+            pts[-1]["value"] = rounded
+        else:
+            pts.append({"ts": iso, "value": rounded})
+            if len(pts) > 1500:
+                del pts[0]
+
+    def apply_macro_future_or_fx_tick(self, sym: str, px: float) -> None:
+        """Route live Schwab futures (/DX, /ZT, /ZN) or FX (USD/JPY) ticks into macro_history."""
+        if px <= 0:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        fut_map = {
+            "/DX": ("DXY", "direct", 0.0),
+            "/ZT": ("US02", "duration", 1.9),
+            "/ZN": ("US10", "duration", 6.5),
+        }
+        with self._lock:
+            if "JPY" in sym:
+                self._upsert_macro_point_locked("USDJPY", float(px), now_iso)
+            else:
+                matched = next((cfg for pfx, cfg in fut_map.items() if sym.startswith(pfx)), None)
+                if matched is not None:
+                    m_alias, mode, dur = matched
+                    pts = self.macro_history.setdefault(m_alias, [])
+                    anc_key = f"FUT:{m_alias}"
+                    anc = self._etf_macro_anchor.get(anc_key)
+                    if anc is None:
+                        base_macro = pts[-1]["value"] if pts else float(px)
+                        self._etf_macro_anchor[anc_key] = (float(px), float(base_macro))
+                        scaled = float(base_macro)
+                    else:
+                        p0, mac0 = anc
+                        rel = (float(px) / p0) if p0 > 0 else 1.0
+                        if mode == "duration" and dur > 0:
+                            scaled = max(mac0 - ((rel - 1.0) * 100.0) / dur, 0.05)
+                        else:
+                            scaled = mac0 * rel
+                    self._upsert_macro_point_locked(m_alias, scaled, now_iso)
+            self.status.last_ws_msg_ts = now_iso
 
 
 class SchwabStreamWorker:
@@ -749,8 +792,8 @@ class SchwabStreamWorker:
                                     self.state.overnight_hi_lo[tk_key] = (hi, lo)
                         except Exception:
                             pass
-                    # Real 5m history from Schwab price_history for $VIX and $SPX (zero delay);
-                    # DXY, US02, US10, USDJPY use real index/yield symbols below so displayed levels match 106.x / bps / 157.x
+                    # Real 5m history (5 days = up to 1440 bars) from Schwab price_history for $VIX and $SPX (zero delay);
+                    # DXY, US02, US10, USDJPY use real index/yield/futures symbols below plus live ETF/FX/futures ticks
                     schwab_macro_map = {
                         "VIX": "$VIX",
                         "SPX": "$SPX",
@@ -758,47 +801,67 @@ class SchwabStreamWorker:
                     for mkey, ssym in schwab_macro_map.items():
                         try:
                             mph = client.price_history(
-                                ssym, periodType="day", period=2, frequencyType="minute",
+                                ssym, periodType="day", period=5, frequencyType="minute",
                                 frequency=5, endDate=end_dt, needExtendedHoursData=True,
                             )
                             if mph.ok:
                                 mcandles = mph.json().get("candles") or []
                                 if mcandles:
-                                    pts = [
-                                        {
-                                            "ts": datetime.fromtimestamp(int(c["datetime"] // 1000), tz=timezone.utc).isoformat(),
-                                            "value": round(float(c["close"]), 4),
-                                        }
-                                        for c in mcandles[-288:]
-                                    ]
                                     with self.state._lock:
-                                        self.state.macro_history[mkey] = pts
+                                        existing = {
+                                            str(p.get("ts", ""))[:16]: p
+                                            for p in self.state.macro_history.get(mkey, [])
+                                        }
+                                        for c in mcandles[-1440:]:
+                                            ts_iso = datetime.fromtimestamp(int(c["datetime"] // 1000), tz=timezone.utc).isoformat()
+                                            existing.setdefault(
+                                                ts_iso[:16],
+                                                {"ts": ts_iso, "value": round(float(c["close"]), 4)},
+                                            )
+                                        self.state.macro_history[mkey] = [
+                                            existing[k] for k in sorted(existing)
+                                        ][-1500:]
                         except Exception:
                             pass
             except Exception as exc:  # noqa: BLE001
                 log.debug("Schwab REST hydration error: %s", exc)
 
-        # 2. Free Yahoo Finance v8 ONLY as fallback for any macro/index series Schwab did not populate
+        # 2. Free Yahoo Finance v8 as 5-day baseline/refresh for macro series not covered natively by Schwab indices
+        from gexlab.sources.free_realtime import fetch_us02_yahoo_history
+
         macro_map = {
             "DXY": "DX-Y.NYB",
-            "US02": "^IRX",
+            "US02": "2YY=F",
             "US10": "^TNX",
             "USDJPY": "JPY=X",
             "VIX": "^VIX",
             "SPX": "^GSPC",
         }
+        now_iso_prefix = datetime.now(timezone.utc).isoformat()[:13]
         for key, ysym in macro_map.items():
-            if self.state.macro_history.get(key):
+            cur_pts = self.state.macro_history.get(key) or []
+            # Skip Yahoo when Schwab already populated >= 300 points AND updated within the current hour
+            if len(cur_pts) >= 300 and str(cur_pts[-1].get("ts", ""))[:13] == now_iso_prefix and key in ("VIX", "SPX"):
                 continue
-            yh = fetch_yahoo_history(ysym, interval="5m", range_str="5d")
+            # Also avoid redundant Yahoo polling if we already have >= 300 bars and refreshed < 3 min ago
+            last_yh_ts = getattr(self, "_last_yh_macro_ts", {}).get(key, 0.0)
+            if cur_pts and (time.time() - last_yh_ts) < 180.0:
+                continue
+            yh = fetch_us02_yahoo_history(interval="5m", range_str="5d") if key == "US02" else fetch_yahoo_history(ysym, interval="5m", range_str="5d")
+            if not hasattr(self, "_last_yh_macro_ts"):
+                self._last_yh_macro_ts = {}
+            self._last_yh_macro_ts[key] = time.time()
             bars = yh.get("bars") or []
             if bars:
-                pts = [
-                    {"ts": datetime.fromtimestamp(b["time"], tz=timezone.utc).isoformat(), "value": b["c"]}
-                    for b in bars[-288:]
-                ]
                 with self.state._lock:
-                    self.state.macro_history[key] = pts
+                    existing = {
+                        str(p.get("ts", ""))[:16]: p
+                        for p in self.state.macro_history.get(key, [])
+                    }
+                    for b in bars[-1440:]:
+                        ts_iso = datetime.fromtimestamp(b["time"], tz=timezone.utc).isoformat()
+                        existing.setdefault(ts_iso[:16], {"ts": ts_iso, "value": b["c"]})
+                    self.state.macro_history[key] = [existing[k] for k in sorted(existing)][-1500:]
                     if key == "SPX" and yh.get("price"):
                         self.state.spots.setdefault("SPX", float(yh["price"]))
                         if yh.get("prev_close"):
@@ -1243,24 +1306,29 @@ class SchwabStreamWorker:
                         elif svc == "LEVELONE_FUTURES":
                             last_px = row.get("3")
                             if last_px is not None:
-                                with self.state._lock:
-                                    if key.startswith("/NQ"):
-                                        self.state.spots["NQ"] = float(last_px)
-                                    elif key.startswith("/ES"):
-                                        self.state.spots["ES"] = float(last_px)
-                                    self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                px_f = float(last_px)
+                                if key.startswith("/NQ"):
+                                    with self.state._lock:
+                                        self.state.spots["NQ"] = px_f
+                                        self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                elif key.startswith("/ES"):
+                                    with self.state._lock:
+                                        self.state.spots["ES"] = px_f
+                                        self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                elif key.startswith("/GC"):
+                                    with self.state._lock:
+                                        self.state.spots["XAU"] = px_f
+                                        self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                elif key.startswith("/SI"):
+                                    with self.state._lock:
+                                        self.state.spots["XAG"] = px_f
+                                        self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                elif key.startswith(("/DX", "/ZT", "/ZN")):
+                                    self.state.apply_macro_future_or_fx_tick(key, px_f)
                         elif svc == "LEVELONE_FOREX":
                             last_px = row.get("3")
                             if last_px is not None and "JPY" in key:
-                                with self.state._lock:
-                                    pts = self.state.macro_history.setdefault("USDJPY", [])
-                                    pts.append({
-                                        "ts": datetime.now(timezone.utc).isoformat(),
-                                        "value": float(last_px),
-                                    })
-                                    if len(pts) > 360:
-                                        del pts[0]
-                                    self.state.status.last_ws_msg_ts = datetime.now(timezone.utc).isoformat()
+                                self.state.apply_macro_future_or_fx_tick(key, float(last_px))
             except Exception as exc:  # noqa: BLE001
                 log.debug("WS message parse error: %s", exc)
 

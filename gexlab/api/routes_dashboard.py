@@ -419,9 +419,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     macro_5m = _slice_macro_horizon(macro_hist, 5, min_pts=2)
     macro_15m = _slice_macro_horizon(macro_hist, 15, min_pts=3)
     macro_d1 = {k: [float(p["value"]) for p in v[-288:]] for k, v in macro_hist.items()}
-    roro_1m = compute_roro_score(macro_1m, macro_d1, horizon_step_ratio=1.0 / _base_step_min)
-    roro_5m = compute_roro_score(macro_5m, macro_d1, horizon_step_ratio=5.0 / _base_step_min)
-    roro = compute_roro_score(macro_15m, macro_d1, horizon_step_ratio=15.0 / _base_step_min)
+    roro_1m = compute_roro_score(macro_1m, macro_d1, horizon_step_ratio=1.0 / _base_step_min, cov_history_ts=macro_hist)
+    roro_5m = compute_roro_score(macro_5m, macro_d1, horizon_step_ratio=5.0 / _base_step_min, cov_history_ts=macro_hist)
+    roro = compute_roro_score(macro_15m, macro_d1, horizon_step_ratio=15.0 / _base_step_min, cov_history_ts=macro_hist)
     synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="SPX")
 
     # Macro direction table with distinct 1m, 5m, 15m, D1 horizons

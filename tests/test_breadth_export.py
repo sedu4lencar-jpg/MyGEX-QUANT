@@ -110,3 +110,33 @@ def test_roro_ewma_beta_and_absorption_ratio():
     spx_tiny = next(c for c in res_tiny["contributions"] if c["asset"] == "SPX")
     assert abs(spx_tiny["z_15m"]) < 0.1
 
+
+def test_roro_active_timestamp_alignment():
+    from datetime import datetime, timedelta, timezone
+    import numpy as np
+
+    t0 = datetime(2026, 12, 20, 14, 30, tzinfo=timezone.utc)
+    # First 25 bars active negative correlation between DXY and SPX; last 10 bars DXY frozen flat while SPX moves
+    spx_pts, dxy_pts, vix_pts = [], [], []
+    spx, dxy, vix = 5900.0, 106.0, 17.0
+    rng = np.random.default_rng(11)
+    for i in range(35):
+        ts = (t0 + timedelta(minutes=5 * i)).isoformat()
+        r = float(rng.normal(0.0, 0.003))
+        spx *= float(np.exp(r))
+        vix *= float(np.exp(-2.5 * r))
+        if i < 25:
+            dxy *= float(np.exp(-0.8 * r))
+        spx_pts.append({"ts": ts, "value": round(spx, 4)})
+        vix_pts.append({"ts": ts, "value": round(vix, 4)})
+        dxy_pts.append({"ts": ts, "value": round(dxy, 4)})
+
+    cov_ts = {"SPX": spx_pts, "VIX": vix_pts, "DXY": dxy_pts}
+    d1_vals = {k: [p["value"] for p in pts] for k, pts in cov_ts.items()}
+    short_vals = {k: v[-3:] for k, v in d1_vals.items()}
+    res = compute_roro_score(short_vals, d1_vals, horizon_step_ratio=2.0, cov_history_ts=cov_ts)
+    dxy_row = next(c for c in res["contributions"] if c["asset"] == "DXY")
+    assert dxy_row["corr"] < -0.90
+    assert dxy_row["beta"] < -0.50
+
+

@@ -306,15 +306,94 @@ def _ewma_beta_stats(
     return sig_a, float(beta), corr
 
 
+def _parse_ts_bucket_5m(ts_val: object) -> int | None:
+    if isinstance(ts_val, (int, float)):
+        return int(float(ts_val) // 300)
+    try:
+        from datetime import datetime
+        s = str(ts_val).replace("Z", "+00:00")
+        return int(datetime.fromisoformat(s).timestamp() // 300)
+    except Exception:
+        return None
+
+
+def _aligned_5m_returns_from_history(
+    cov_history_ts: Mapping[str, Sequence[Mapping]],
+    keys: Sequence[str],
+) -> tuple[dict[str, np.ndarray], dict[str, tuple[np.ndarray, np.ndarray]]]:
+    """Snap timestamped macro points to 5m buckets and extract active-market aligned returns.
+
+    Returns:
+      - matrix_rets: common-bucket 5m log-return series across >=3 keys for PCA AR & Turbulence
+      - pair_vs_spx: pairwise active 5m log-returns (r_asset, r_spx) filtering closed-market flatlines
+    """
+    bucket_maps: dict[str, dict[int, float]] = {}
+    for k in keys:
+        pts = cov_history_ts.get(k) or []
+        bmap: dict[int, float] = {}
+        for p in pts:
+            val = float(p.get("value", 0.0) or 0.0)
+            bkt = _parse_ts_bucket_5m(p.get("ts"))
+            if bkt is not None and val > 0:
+                bmap[bkt] = val
+        if len(bmap) >= 6:
+            bucket_maps[k] = bmap
+
+    spx_map = bucket_maps.get("SPX", {})
+    pair_vs_spx: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    if spx_map:
+        for k, bmap in bucket_maps.items():
+            common = sorted(set(bmap.keys()) & set(spx_map.keys()))
+            if len(common) < 6:
+                continue
+            ra_list: list[float] = []
+            rm_list: list[float] = []
+            for idx in range(1, len(common)):
+                b0, b1 = common[idx - 1], common[idx]
+                if b1 - b0 > 12:  # skip multi-hour session gaps (> 1h)
+                    continue
+                ra = float(np.log(bmap[b1] / bmap[b0]))
+                rm = float(np.log(spx_map[b1] / spx_map[b0]))
+                # Skip bars where non-SPX ETF/proxy was flat/closed while SPX moved actively
+                if k != "SPX" and abs(ra) < 1e-8 and abs(rm) > 1e-5:
+                    continue
+                ra_list.append(ra)
+                rm_list.append(rm)
+            if len(ra_list) >= 4:
+                pair_vs_spx[k] = (np.asarray(ra_list, dtype=float), np.asarray(rm_list, dtype=float))
+
+    avail_keys = [k for k in keys if k in bucket_maps]
+    matrix_rets: dict[str, np.ndarray] = {}
+    if len(avail_keys) >= 3:
+        common_all = sorted(set.intersection(*(set(bucket_maps[k].keys()) for k in avail_keys)))
+        if len(common_all) >= 12:
+            steps: dict[str, list[float]] = {k: [] for k in avail_keys}
+            for idx in range(1, len(common_all)):
+                b0, b1 = common_all[idx - 1], common_all[idx]
+                if b1 - b0 > 12:
+                    continue
+                row_vals = {k: float(np.log(bucket_maps[k][b1] / bucket_maps[k][b0])) for k in avail_keys}
+                # Require at least half of assets to have active tick movement
+                if sum(1 for v in row_vals.values() if abs(v) > 1e-8) < max(2, len(avail_keys) // 2):
+                    continue
+                for k in avail_keys:
+                    steps[k].append(row_vals[k])
+            if all(len(steps[k]) >= 10 for k in avail_keys):
+                matrix_rets = {k: np.asarray(steps[k], dtype=float) for k in avail_keys}
+
+    return matrix_rets, pair_vs_spx
+
+
 def compute_roro_score(
     macro_series_15m: Mapping[str, list[float]],
     macro_series_d1: Mapping[str, list[float]],
     horizon_step_ratio: float | None = None,
     lam: float = 0.94,
+    cov_history_ts: Mapping[str, Sequence[Mapping]] | None = None,
 ) -> dict:
     """Compute Risk-on / Risk-off score (-10..+10) using real cross-asset quant estimators:
       - Log-returns standardized by EWMA volatility (RiskMetrics lambda=0.94)
-      - Empirical EWMA Beta & Pearson correlation vs SPX (with structural prior shrinkage on small samples)
+      - Empirical EWMA Beta & Pearson correlation vs SPX (aligned on active 5m timestamps when provided)
       - PCA Absorption Ratio (share of total variance explained by PC1) as regime-coupling filter
       - Mahalanobis Turbulence index for cross-asset covariance anomaly detection
     """
@@ -325,23 +404,30 @@ def compute_roro_score(
         ("US10", "T-Note 10Y", -1),
         ("DXY", "DXY", -1),
     ]
+    spec_keys = [k for k, _, _ in specs]
 
     d1_rets: dict[str, np.ndarray] = {}
-    for key, _, _ in specs:
+    for key in spec_keys:
         pts = list(macro_series_d1.get(key, []))
         if len(pts) >= 2:
             d1_rets[key] = log_returns(pts)
 
     bench_rets = d1_rets.get("SPX", np.array([], dtype=float))
 
+    ts_matrix_rets: dict[str, np.ndarray] = {}
+    ts_pair_vs_spx: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    if cov_history_ts:
+        ts_matrix_rets, ts_pair_vs_spx = _aligned_5m_returns_from_history(cov_history_ts, spec_keys)
+
     # Build EWMA covariance / correlation matrix across available assets for PCA Absorption Ratio & Turbulence
-    aligned_keys = [k for k, _, _ in specs if k in d1_rets and d1_rets[k].size >= 6]
+    cov_src = ts_matrix_rets if ts_matrix_rets else d1_rets
+    aligned_keys = [k for k in spec_keys if k in cov_src and cov_src[k].size >= 6]
     absorption_ratio = 0.5
     turbulence = 1.0
-    min_aligned = min((d1_rets[k].size for k in aligned_keys), default=0)
+    min_aligned = min((cov_src[k].size for k in aligned_keys), default=0)
 
     if len(aligned_keys) >= 3 and min_aligned >= 10:
-        mat = np.vstack([d1_rets[k][-min_aligned:] for k in aligned_keys])  # (N, T)
+        mat = np.vstack([cov_src[k][-min_aligned:] for k in aligned_keys])  # (N, T)
         w = _ewma_weights(min_aligned, lam=lam)
         mu = np.sum(mat * w[None, :], axis=1, keepdims=True)
         centered = mat - mu
@@ -366,14 +452,20 @@ def compute_roro_score(
         p_d1 = list(macro_series_d1.get(key, []))
         r_a = d1_rets.get(key, np.array([], dtype=float))
 
-        if key == "SPX":
+        if key in ts_pair_vs_spx:
+            ra_cov, rm_cov = ts_pair_vs_spx[key]
+            sig_a, beta, corr = _ewma_beta_stats(ra_cov, rm_cov, lam=lam)
+            n_eff = ra_cov.size
+            if key == "SPX":
+                beta, corr = 1.0, 1.0
+        elif key == "SPX":
             sig_a, _, _ = _ewma_beta_stats(r_a, r_a, lam=lam)
             beta, corr = 1.0, 1.0
+            n_eff = r_a.size
         else:
             ref = bench_rets if bench_rets.size >= 2 else r_a
             sig_a, beta, corr = _ewma_beta_stats(r_a, ref, lam=lam)
-
-        n_eff = min(r_a.size, bench_rets.size) if bench_rets.size >= 2 else r_a.size
+            n_eff = min(r_a.size, bench_rets.size) if bench_rets.size >= 2 else r_a.size
 
         # Horizon-consistent standardized log-returns (eliminates 2-point +-0.707 artifact)
         if len(p_short) >= 2 and p_short[0] > 0 and p_short[-1] > 0:

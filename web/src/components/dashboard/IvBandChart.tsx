@@ -157,7 +157,7 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
         pinch: true,
       },
       width: el.clientWidth,
-      height: Math.max(el.clientHeight, 320),
+      height: Math.max(el.clientHeight, 190),
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
@@ -198,7 +198,7 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
       if (containerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
           width: containerRef.current.clientWidth,
-          height: Math.max(containerRef.current.clientHeight, 320),
+          height: Math.max(containerRef.current.clientHeight, 190),
         });
       }
     });
@@ -458,8 +458,8 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
         </div>
       )}
 
-      <div style={{ position: "relative", flex: 1, minHeight: 320 }}>
-        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 320 }} />
+      <div style={{ position: "relative", flex: 1, minHeight: 190 }}>
+        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 190 }} />
       </div>
 
       {/* Bottom 30-day & intraday IV ATM curve strip */}

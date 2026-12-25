@@ -36,7 +36,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
           )}
         </div>
       </div>
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.25fr 1fr", gap: 8, flex: 1, overflow: "auto" }}>
+      <div className="op-risk-grid">
         {/* Col 1: Gauge + 5-asset table side by side */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0, overflow: "auto" }}>
           <div style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}>

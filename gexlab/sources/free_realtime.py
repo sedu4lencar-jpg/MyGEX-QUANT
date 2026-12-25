@@ -22,7 +22,7 @@ YAHOO_SYMBOLS = {
     "SPX": "^GSPC",
     "DXY": "DX-Y.NYB",
     "US10": "^TNX",
-    "US02": "^IRX",
+    "US02": "2YY=F",
     "USDJPY": "JPY=X",
     "VIX": "^VIX",
     "XAU": "GC=F",
@@ -93,6 +93,29 @@ def fetch_yahoo_history(symbol: str, interval: str = "5m", range_str: str = "5d"
     return {}
 
 
+def fetch_us02_yahoo_history(interval: str = "5m", range_str: str = "5d", anchor_yield: float = 4.28) -> dict:
+    """Fetch 2Y Treasury yield proxy: 2YY=F direct yield, else ZT=F duration-converted (D=1.9), else ^IRX."""
+    import math
+
+    h_2yy = fetch_yahoo_history("2YY=F", interval=interval, range_str=range_str)
+    if h_2yy.get("bars"):
+        return h_2yy
+
+    h_zt = fetch_yahoo_history("ZT=F", interval=interval, range_str=range_str)
+    bars_zt = h_zt.get("bars") or []
+    if bars_zt:
+        p0 = max(float(bars_zt[0]["c"]), 1e-6)
+        conv_bars = []
+        for b in bars_zt:
+            # Duration approximation: dy ~= -(dP / P) / D_2Y
+            dy = -math.log(max(float(b["c"]), 1e-6) / p0) * 100.0 / 1.9
+            y_val = round(max(anchor_yield + dy, 0.05), 4)
+            conv_bars.append({**b, "o": y_val, "h": y_val, "l": y_val, "c": y_val})
+        return {"price": conv_bars[-1]["c"], "prev_close": conv_bars[0]["c"], "bars": conv_bars}
+
+    return fetch_yahoo_history("^IRX", interval=interval, range_str=range_str)
+
+
 def fetch_yahoo_quote(symbol: str) -> float | None:
     """Fetch latest market price from Yahoo Finance v8 chart API."""
     hist = fetch_yahoo_history(symbol, interval="1m", range_str="1d")
@@ -109,7 +132,11 @@ def fetch_free_macro_snapshot() -> dict[str, dict]:
         out["BTC"] = {"price": btc, "source": "coinbase_realtime", "ts": now_iso}
 
     for key, ysym in YAHOO_SYMBOLS.items():
-        px = fetch_yahoo_quote(ysym)
+        if key == "US02":
+            uh = fetch_us02_yahoo_history(interval="1m", range_str="1d")
+            px = uh.get("price")
+        else:
+            px = fetch_yahoo_quote(ysym)
         if px is not None:
             out[key] = {"price": px, "source": f"yahoo_free({ysym})", "ts": now_iso}
 

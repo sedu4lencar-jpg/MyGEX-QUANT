@@ -252,7 +252,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         pinch: true,
       },
       width: el.clientWidth,
-      height: Math.max(el.clientHeight, 340),
+      height: Math.max(el.clientHeight, 190),
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
@@ -315,7 +315,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
       if (containerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
           width: containerRef.current.clientWidth,
-          height: Math.max(containerRef.current.clientHeight, 340),
+          height: Math.max(containerRef.current.clientHeight, 190),
         });
         requestAnimationFrame(() => syncOverlayRef.current());
       }
@@ -624,8 +624,8 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         )}
       </div>
 
-      <div style={{ position: "relative", flex: 1, minHeight: 340 }}>
-        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 340 }} />
+      <div style={{ position: "relative", flex: 1, minHeight: 190 }}>
+        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 190 }} />
         {gexVisible && overlayBars.length > 0 && (
           <svg
             width={plotWidth}

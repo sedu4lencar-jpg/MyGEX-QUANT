@@ -20,27 +20,118 @@ import { convertDashboardState } from "../lib/unitTransform";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v6";
+const LAYOUT_KEY = "gexlab.painel.layout.v7";
 const PANEL_UNITS_KEY = "gexlab.painel.units.v1";
+const VISIBILITY_KEY = "gexlab.painel.visibility.v1";
 
 const PANEL_UNIT_KEYS = ["kpi", "main_chart", "iv_band", "ruler", "day_map", "footer", "expiry_matrix", "beyond_gex"] as const;
 
-const DEFAULT_LAYOUT: LayoutItem[] = [
-  { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minH: 4 },
-  { i: "risk_sectors", x: 0, y: 5, w: 12, h: 8, minH: 6 },
-  { i: "main_chart", x: 0, y: 13, w: 8, h: 13, minH: 9 },
-  { i: "heatmap", x: 8, y: 13, w: 4, h: 13, minH: 9 },
-  { i: "iv_band", x: 0, y: 26, w: 12, h: 12, minH: 9 },
-  { i: "folego", x: 0, y: 38, w: 12, h: 6, minH: 4 },
-  { i: "ruler", x: 0, y: 44, w: 4, h: 9, minH: 6 },
-  { i: "day_map", x: 4, y: 44, w: 8, h: 9, minH: 6 },
-  { i: "footer", x: 0, y: 53, w: 12, h: 11, minH: 9 },
+type PresetId = "completo" | "limpo" | "scalp" | "custom";
+
+interface PanelMeta {
+  key: string;
+  label: string;
+}
+
+const PANEL_CATALOG: PanelMeta[] = [
+  { key: "main_chart", label: "Gráfico M1 + GEX" },
+  { key: "iv_band", label: "Banda IV (41 níveis)" },
+  { key: "ruler", label: "Régua de Níveis" },
+  { key: "risk_sectors", label: "Risco & Setores" },
+  { key: "day_map", label: "Mapa do Dia" },
+  { key: "sparklines", label: "Dólar, Juros e VIX" },
+  { key: "heatmap", label: "Mapa de Calor (29)" },
+  { key: "folego", label: "Medidor de Fôlego" },
+  { key: "footer", label: "GEX Strike / Sessões" },
+  { key: "expiry_matrix", label: "GEX por Vencimento" },
+  { key: "beyond_gex", label: "Além do GEX" },
 ];
+
+const DEFAULT_LAYOUT: LayoutItem[] = [
+  { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minW: 4, minH: 4 },
+  { i: "risk_sectors", x: 0, y: 5, w: 12, h: 8, minW: 4, minH: 5 },
+  { i: "main_chart", x: 0, y: 13, w: 8, h: 13, minW: 4, minH: 6 },
+  { i: "heatmap", x: 8, y: 13, w: 4, h: 13, minW: 3, minH: 6 },
+  { i: "iv_band", x: 0, y: 26, w: 12, h: 12, minW: 4, minH: 6 },
+  { i: "folego", x: 0, y: 38, w: 12, h: 6, minW: 4, minH: 4 },
+  { i: "ruler", x: 0, y: 44, w: 4, h: 9, minW: 3, minH: 5 },
+  { i: "day_map", x: 4, y: 44, w: 8, h: 9, minW: 4, minH: 5 },
+  { i: "footer", x: 0, y: 53, w: 12, h: 11, minW: 4, minH: 6 },
+  { i: "expiry_matrix", x: 0, y: 64, w: 12, h: 8, minW: 4, minH: 5 },
+  { i: "beyond_gex", x: 0, y: 72, w: 12, h: 10, minW: 4, minH: 6 },
+];
+
+const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
+  hidden: string[];
+  showLiveMap: boolean;
+  showKpiRibbon: boolean;
+  layout: LayoutItem[];
+}> = {
+  completo: {
+    hidden: [],
+    showLiveMap: true,
+    showKpiRibbon: true,
+    layout: DEFAULT_LAYOUT,
+  },
+  limpo: {
+    hidden: ["sparklines", "heatmap", "folego", "footer", "expiry_matrix", "beyond_gex"],
+    showLiveMap: false,
+    showKpiRibbon: true,
+    layout: [
+      { i: "main_chart", x: 0, y: 0, w: 8, h: 13, minW: 4, minH: 6 },
+      { i: "ruler", x: 8, y: 0, w: 4, h: 13, minW: 3, minH: 5 },
+      { i: "iv_band", x: 0, y: 13, w: 12, h: 11, minW: 4, minH: 6 },
+      { i: "risk_sectors", x: 0, y: 24, w: 12, h: 7, minW: 4, minH: 5 },
+      { i: "day_map", x: 0, y: 31, w: 12, h: 8, minW: 4, minH: 5 },
+      ...DEFAULT_LAYOUT.filter((it) => ["sparklines", "heatmap", "folego", "footer", "expiry_matrix", "beyond_gex"].includes(it.i)),
+    ],
+  },
+  scalp: {
+    hidden: ["sparklines", "risk_sectors", "heatmap", "folego", "day_map", "footer", "expiry_matrix", "beyond_gex"],
+    showLiveMap: false,
+    showKpiRibbon: true,
+    layout: [
+      { i: "main_chart", x: 0, y: 0, w: 9, h: 14, minW: 4, minH: 6 },
+      { i: "ruler", x: 9, y: 0, w: 3, h: 14, minW: 3, minH: 5 },
+      { i: "iv_band", x: 0, y: 14, w: 12, h: 11, minW: 4, minH: 6 },
+      ...DEFAULT_LAYOUT.filter((it) => !["main_chart", "ruler", "iv_band"].includes(it.i)),
+    ],
+  },
+};
+
+interface VisibilityState {
+  hidden: string[];
+  showLiveMap: boolean;
+  showKpiRibbon: boolean;
+  preset: PresetId;
+}
+
+function readVisibility(): VisibilityState {
+  try {
+    const raw = window.localStorage.getItem(VISIBILITY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<VisibilityState>;
+      return {
+        hidden: Array.isArray(parsed.hidden) ? parsed.hidden : [],
+        showLiveMap: parsed.showLiveMap ?? true,
+        showKpiRibbon: parsed.showKpiRibbon ?? true,
+        preset: parsed.preset ?? "completo",
+      };
+    }
+  } catch {
+    /* ignore storage error */
+  }
+  return { hidden: [], showLiveMap: true, showKpiRibbon: true, preset: "completo" };
+}
 
 function readLayout(): Layout {
   try {
     const raw = window.localStorage.getItem(LAYOUT_KEY);
-    if (raw) return JSON.parse(raw) as Layout;
+    if (raw) {
+      const saved = JSON.parse(raw) as LayoutItem[];
+      const map = new Map(saved.map((it) => [it.i, it]));
+      return DEFAULT_LAYOUT.map((def) => ({ ...def, ...(map.get(def.i) ?? {}) }));
+    }
   } catch {
     /* ignore storage error */
   }
@@ -145,6 +236,7 @@ export default function PainelOperacional({
   const [customizing, setCustomizing] = useState(false);
   const [zoomedPanel, setZoomedPanel] = useState<string | null>(null);
   const [layout, setLayout] = useState<Layout>(readLayout);
+  const [visibility, setVisibility] = useState<VisibilityState>(readVisibility);
   const { width, containerRef } = useContainerWidth();
 
   const [state, setState] = useState<DashboardState | null>(null);
@@ -231,14 +323,61 @@ export default function PainelOperacional({
     return () => window.removeEventListener("keydown", onKey);
   }, [zoomedPanel]);
 
-  const handleLayoutChange = (next: Layout) => {
-    setLayout(next);
+  const saveVisibility = useCallback((next: VisibilityState) => {
+    setVisibility(next);
     try {
-      window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
+      window.localStorage.setItem(VISIBILITY_KEY, JSON.stringify(next));
     } catch {
       /* ignore */
     }
+  }, []);
+
+  const handleLayoutChange = (nextVisible: Layout) => {
+    const nextMap = new Map(nextVisible.map((it) => [it.i, it]));
+    setLayout((prev) => {
+      const merged = prev.map((it) => nextMap.get(it.i) ?? it);
+      try {
+        window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(merged));
+      } catch {
+        /* ignore */
+      }
+      return merged;
+    });
   };
+
+  const applyPreset = (presetId: Exclude<PresetId, "custom">) => {
+    const p = PRESET_LAYOUTS[presetId];
+    setLayout(p.layout);
+    try {
+      window.localStorage.setItem(LAYOUT_KEY, JSON.stringify(p.layout));
+    } catch {
+      /* ignore */
+    }
+    saveVisibility({
+      hidden: p.hidden,
+      showLiveMap: p.showLiveMap,
+      showKpiRibbon: p.showKpiRibbon,
+      preset: presetId,
+    });
+  };
+
+  const togglePanelVisible = (panelKey: string) => {
+    const isHidden = visibility.hidden.includes(panelKey);
+    const nextHidden = isHidden
+      ? visibility.hidden.filter((k) => k !== panelKey)
+      : [...visibility.hidden, panelKey];
+    saveVisibility({ ...visibility, hidden: nextHidden, preset: "custom" });
+  };
+
+  const visibleLayout = useMemo(() => {
+    const hiddenSet = new Set(visibility.hidden);
+    return layout.filter((it) => !hiddenSet.has(it.i));
+  }, [layout, visibility.hidden]);
+
+  const visiblePanelKeys = useMemo(() => {
+    const hiddenSet = new Set(visibility.hidden);
+    return PANEL_CATALOG.map((p) => p.key).filter((k) => !hiddenSet.has(k));
+  }, [visibility.hidden]);
 
   const panelStates = useMemo(() => {
     if (!state) return null;
@@ -363,29 +502,58 @@ export default function PainelOperacional({
     </button>
   );
 
+  const hideBtn = (key: string) =>
+    customizing ? (
+      <button
+        type="button"
+        className="op-hide-btn"
+        title="Ocultar painel"
+        onClick={() => togglePanelVisible(key)}
+      >
+        ×
+      </button>
+    ) : null;
+
   const livePriceView =
     globalUnit === "MNQ" || globalUnit === "NQ" || globalUnit === "MES" || globalUnit === "ES" ? "futures" : "index";
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <LiveMap
-        initialTicker={ticker}
-        onTicker={onTicker ?? (() => {})}
-        priceView={livePriceView}
-        onPriceViewChange={(pv) => {
-          if (pv === "futures") {
-            setAllPanelUnits(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
-          } else {
-            setAllPanelUnits(ticker);
-          }
-        }}
-      />
+      {visibility.showLiveMap && (
+        <LiveMap
+          initialTicker={ticker}
+          onTicker={onTicker ?? (() => {})}
+          priceView={livePriceView}
+          onPriceViewChange={(pv) => {
+            if (pv === "futures") {
+              setAllPanelUnits(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
+            } else {
+              setAllPanelUnits(ticker);
+            }
+          }}
+        />
+      )}
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            {!visibility.showLiveMap && onTicker && (
+              <>
+                <span className="op-muted" style={{ fontSize: 11 }}>Ativo:</span>
+                {(["SPY", "QQQ", "SPX", "NDX"] as const).map((tk) => (
+                  <button
+                    key={tk}
+                    type="button"
+                    className={`op-pill ${ticker === tk ? "active" : ""}`}
+                    onClick={() => onTicker(tk)}
+                  >
+                    {tk}
+                  </button>
+                ))}
+              </>
+            )}
             {unitOptions.length > 1 && (
               <>
-                <span className="op-muted" style={{ fontSize: 11 }}>Unidade (todos os painéis):</span>
+                <span className="op-muted" style={{ fontSize: 11, marginLeft: !visibility.showLiveMap ? 6 : 0 }}>Unidade:</span>
                 {unitOptions.map((u) => (
                   <button
                     key={u}
@@ -416,7 +584,24 @@ export default function PainelOperacional({
               OI
             </button>
           </div>
-          <div style={{ display: "flex", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <span className="op-muted" style={{ fontSize: 11 }}>Visão:</span>
+            {(
+              [
+                ["completo", "Completo"],
+                ["limpo", "Operacional Limpo"],
+                ["scalp", "Scalp M1"],
+              ] as const
+            ).map(([pid, label]) => (
+              <button
+                key={pid}
+                type="button"
+                className={`op-pill ${visibility.preset === pid ? "active" : ""}`}
+                onClick={() => applyPreset(pid)}
+              >
+                {label}
+              </button>
+            ))}
             <button
               type="button"
               className={`op-btn ${customizing ? "active" : ""}`}
@@ -428,13 +613,46 @@ export default function PainelOperacional({
               <button
                 type="button"
                 className="op-btn"
-                onClick={() => handleLayoutChange(DEFAULT_LAYOUT)}
+                onClick={() => applyPreset("completo")}
               >
                 Resetar
               </button>
             )}
           </div>
         </div>
+
+        {customizing && (
+          <div className="op-custom-bar">
+            <span className="op-muted" style={{ fontSize: 11, fontWeight: 600 }}>Painéis ativos (arraste por ⋮⋮ e redimensione pelo canto):</span>
+            <button
+              type="button"
+              className={`op-pill ${visibility.showLiveMap ? "active" : ""}`}
+              onClick={() => saveVisibility({ ...visibility, showLiveMap: !visibility.showLiveMap, preset: "custom" })}
+            >
+              {visibility.showLiveMap ? "✓" : "+"} Live Map
+            </button>
+            <button
+              type="button"
+              className={`op-pill ${visibility.showKpiRibbon ? "active" : ""}`}
+              onClick={() => saveVisibility({ ...visibility, showKpiRibbon: !visibility.showKpiRibbon, preset: "custom" })}
+            >
+              {visibility.showKpiRibbon ? "✓" : "+"} Barra KPIs
+            </button>
+            {PANEL_CATALOG.map((p) => {
+              const on = !visibility.hidden.includes(p.key);
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  className={`op-pill ${on ? "active" : ""}`}
+                  onClick={() => togglePanelVisible(p.key)}
+                >
+                  {on ? "✓" : "+"} {p.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {!state || !panelStates ? (
           <div className="op-card" style={{ padding: 32, textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
@@ -447,79 +665,35 @@ export default function PainelOperacional({
           </div>
         ) : (
           <>
-            <KpiRibbon
-              state={panelStates.kpi}
-              unit={getPanelUnit("kpi")}
-              unitOptions={unitOptions}
-              onSelectUnit={(next) => setPanelUnit("kpi", next)}
-            />
+            {visibility.showKpiRibbon && (
+              <KpiRibbon
+                state={panelStates.kpi}
+                unit={getPanelUnit("kpi")}
+                unitOptions={unitOptions}
+                onSelectUnit={(next) => setPanelUnit("kpi", next)}
+              />
+            )}
 
-          <ResponsiveGridLayout
-            className="layout"
-            width={width}
-            layouts={{ lg: layout }}
-            breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
-            cols={{ lg: 12, md: 12, sm: 6, xs: 4, xxs: 2 }}
-            rowHeight={38}
-            dragConfig={{ enabled: customizing, handle: ".op-drag-handle" }}
-            resizeConfig={{ enabled: customizing }}
-            onLayoutChange={(cur: Layout) => handleLayoutChange(cur)}
-          >
-            <div key="sparklines" className="op-panel-wrap">
-              {zoomBtn("sparklines")}
-              {renderPanelContent("sparklines")}
-            </div>
-
-            <div key="risk_sectors" className="op-panel-wrap">
-              {zoomBtn("risk_sectors")}
-              {renderPanelContent("risk_sectors")}
-            </div>
-
-            <div key="main_chart" className="op-panel-wrap">
-              {zoomBtn("main_chart")}
-              {renderPanelContent("main_chart")}
-            </div>
-
-            <div key="heatmap" className="op-panel-wrap">
-              {zoomBtn("heatmap")}
-              {renderPanelContent("heatmap")}
-            </div>
-
-            <div key="iv_band" className="op-panel-wrap">
-              {zoomBtn("iv_band")}
-              {renderPanelContent("iv_band")}
-            </div>
-
-            <div key="folego" className="op-panel-wrap">
-              {zoomBtn("folego")}
-              {renderPanelContent("folego")}
-            </div>
-
-            <div key="ruler" className="op-panel-wrap">
-              {zoomBtn("ruler")}
-              {renderPanelContent("ruler")}
-            </div>
-
-            <div key="day_map" className="op-panel-wrap">
-              {zoomBtn("day_map")}
-              {renderPanelContent("day_map")}
-            </div>
-
-            <div key="footer" className="op-panel-wrap">
-              {zoomBtn("footer")}
-              {renderPanelContent("footer")}
-            </div>
-          </ResponsiveGridLayout>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 10 }}>
-            <div className="op-panel-wrap">
-              {zoomBtn("expiry_matrix")}
-              {renderPanelContent("expiry_matrix")}
-            </div>
-            <div className="op-panel-wrap">
-              {zoomBtn("beyond_gex")}
-              {renderPanelContent("beyond_gex")}
-            </div>
-          </div>
+            <ResponsiveGridLayout
+              className="layout"
+              width={width}
+              layouts={{ lg: visibleLayout, md: visibleLayout }}
+              breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
+              cols={{ lg: 12, md: 12, sm: 6, xs: 4, xxs: 2 }}
+              rowHeight={38}
+              margin={[10, 10]}
+              dragConfig={{ enabled: customizing, handle: ".op-drag-handle" }}
+              resizeConfig={{ enabled: customizing }}
+              onLayoutChange={(cur: Layout) => handleLayoutChange(cur)}
+            >
+              {visiblePanelKeys.map((key) => (
+                <div key={key} className="op-panel-wrap">
+                  {hideBtn(key)}
+                  {zoomBtn(key)}
+                  {renderPanelContent(key)}
+                </div>
+              ))}
+            </ResponsiveGridLayout>
           </>
         )}
       </div>
