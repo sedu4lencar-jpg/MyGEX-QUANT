@@ -26,14 +26,55 @@ function fmtGexShort(v: number): string {
   return `${s}${a.toFixed(0)}`;
 }
 
+type ProfileMode = "calls_puts" | "net";
+type ProfileAnchor = "open" | "live" | "right";
+
+interface OverlayBar {
+  strike: number;
+  y: number;
+  call_gex: number;
+  put_gex: number;
+  net_gex: number;
+}
+
+interface OverlayLayout {
+  bars: OverlayBar[];
+  axisX: number;
+  liveX: number | null;
+  flipY: number | null;
+  plotWidth: number;
+  plotHeight: number;
+}
+
+function getNyDateAndHm(utcSec: number): { date: string; hm: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date(utcSec * 1000));
+  const map: Record<string, string> = {};
+  for (const p of parts) map[p.type] = p.value;
+  return {
+    date: `${map.year}-${map.month}-${map.day}`,
+    hm: `${map.hour}:${map.minute}`,
+  };
+}
+
 export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const syncOverlayRef = useRef<() => void>(() => {});
   const didFitRef = useRef<string>("");
 
   const [winLabel, setWinLabel] = useState("6h");
   const [showGexProfile, setShowGexProfile] = useState(true);
+  const [profileMode, setProfileMode] = useState<ProfileMode>("calls_puts");
+  const [profileAnchor, setProfileAnchor] = useState<ProfileAnchor>("open");
   const [showFolegoOverlay, setShowFolegoOverlay] = useState(false);
   const [soundAlert, setSoundAlert] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<{
@@ -42,8 +83,16 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     high: number;
     low: number;
     close: number;
+    strikeGex?: { strike: number; call_gex: number; put_gex: number; net_gex: number };
   } | null>(null);
-  const [overlayBars, setOverlayBars] = useState<Array<{ strike: number; y: number; net_gex: number }>>([]);
+  const [overlayLayout, setOverlayLayout] = useState<OverlayLayout>({
+    bars: [],
+    axisX: 240,
+    liveX: null,
+    flipY: null,
+    plotWidth: 600,
+    plotHeight: 340,
+  });
   const [activePills, setActivePills] = useState<Record<string, boolean>>({
     GEX: true,
     "Ao vivo": true,
@@ -53,6 +102,21 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   const togglePill = (p: string) => setActivePills((prev) => ({ ...prev, [p]: !prev[p] }));
 
   const allBars = state.candles_m1;
+
+  const openAnchorTime = useMemo(() => {
+    if (!allBars.length) return null;
+    const lastNy = getNyDateAndHm(allBars[allBars.length - 1].time);
+    for (const b of allBars) {
+      const ny = getNyDateAndHm(b.time);
+      if (ny.date === lastNy.date && ny.hm >= "09:30") {
+        return b.time;
+      }
+    }
+    return allBars[Math.floor(allBars.length * 0.5)]?.time ?? null;
+  }, [allBars]);
+
+  const gexStrikesRef = useRef(state.gex_by_strike);
+  gexStrikesRef.current = state.gex_by_strike;
 
   const applyWindowRange = (label: string) => {
     const chart = chartRef.current;
@@ -91,17 +155,63 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   const syncGexOverlay = useMemo(() => {
     return () => {
       const series = seriesRef.current;
-      if (!series) return;
-      const mapped: Array<{ strike: number; y: number; net_gex: number }> = [];
+      const chart = chartRef.current;
+      const el = containerRef.current;
+      if (!series || !chart || !el) return;
+
+      const rightAxisWidth = Math.max(54, chart.priceScale("right").width() || 66);
+      const plotWidth = Math.max(160, el.clientWidth - rightAxisWidth);
+      const plotHeight = Math.max(120, el.clientHeight - 28);
+
+      const mapped: OverlayBar[] = [];
       for (const g of state.gex_by_strike) {
         const y = series.priceToCoordinate(g.strike);
-        if (y != null && Number.isFinite(y) && y >= 8 && y <= 460) {
-          mapped.push({ strike: g.strike, y, net_gex: g.net_gex });
+        if (y != null && Number.isFinite(y) && y >= 8 && y <= plotHeight - 16) {
+          mapped.push({
+            strike: g.strike,
+            y,
+            call_gex: g.call_gex ?? 0,
+            put_gex: g.put_gex ?? 0,
+            net_gex: g.net_gex,
+          });
         }
       }
-      setOverlayBars(mapped);
+
+      const lastBarTime = allBars.length ? allBars[allBars.length - 1].time : null;
+      const rawLiveX = lastBarTime != null ? chart.timeScale().timeToCoordinate(lastBarTime as UTCTimestamp) : null;
+      const liveX =
+        rawLiveX != null && Number.isFinite(rawLiveX) && rawLiveX >= 8 && rawLiveX <= plotWidth - 8
+          ? Number(rawLiveX)
+          : null;
+
+      let axisX: number;
+      if (profileAnchor === "right") {
+        axisX = Math.max(150, plotWidth - (profileMode === "calls_puts" ? 210 : 190));
+      } else {
+        const targetTime = profileAnchor === "open" ? openAnchorTime : lastBarTime;
+        const rawX = targetTime != null ? chart.timeScale().timeToCoordinate(targetTime as UTCTimestamp) : null;
+        const leftMargin = Math.min(165, plotWidth * 0.3);
+        const rightMargin = Math.min(200, plotWidth * 0.32);
+        if (rawX != null && Number.isFinite(rawX)) {
+          axisX = Math.max(leftMargin, Math.min(plotWidth - rightMargin, Number(rawX)));
+        } else {
+          axisX = Math.round(plotWidth * 0.45);
+        }
+      }
+
+      let flipY: number | null = null;
+      if (state.levels.gamma_flip != null) {
+        const rawFlipY = series.priceToCoordinate(state.levels.gamma_flip);
+        if (rawFlipY != null && Number.isFinite(rawFlipY) && rawFlipY >= 4 && rawFlipY <= plotHeight - 4) {
+          flipY = Number(rawFlipY);
+        }
+      }
+
+      setOverlayLayout({ bars: mapped, axisX, liveX, flipY, plotWidth, plotHeight });
     };
-  }, [state.gex_by_strike]);
+  }, [state.gex_by_strike, state.levels.gamma_flip, allBars, openAnchorTime, profileAnchor, profileMode]);
+
+  syncOverlayRef.current = syncGexOverlay;
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -170,12 +280,34 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         setHoverInfo(null);
         return;
       }
+      let strikeGex: { strike: number; call_gex: number; put_gex: number; net_gex: number } | undefined;
+      if (param.point?.y != null) {
+        const hoverPrice = series.coordinateToPrice(param.point.y);
+        if (hoverPrice != null && gexStrikesRef.current.length) {
+          let best = gexStrikesRef.current[0];
+          let bestDiff = Math.abs(best.strike - hoverPrice);
+          for (const g of gexStrikesRef.current) {
+            const diff = Math.abs(g.strike - hoverPrice);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              best = g;
+            }
+          }
+          strikeGex = {
+            strike: best.strike,
+            call_gex: best.call_gex ?? 0,
+            put_gex: best.put_gex ?? 0,
+            net_gex: best.net_gex,
+          };
+        }
+      }
       setHoverInfo({
         time: fmtBrt(Number(param.time), false),
         open: d.open,
         high: d.high,
         low: d.low,
         close: d.close,
+        strikeGex,
       });
     });
 
@@ -185,6 +317,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           width: containerRef.current.clientWidth,
           height: Math.max(containerRef.current.clientHeight, 340),
         });
+        requestAnimationFrame(() => syncOverlayRef.current());
       }
     });
     ro.observe(el);
@@ -332,9 +465,54 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     }
   }, [soundAlert, state.kpis.flip_dist_live]);
 
-  const maxAbsGex = Math.max(...overlayBars.map((g) => Math.abs(g.net_gex)), 1);
+  const overlayBars = overlayLayout.bars;
+  const totalGrossGex = useMemo(
+    () =>
+      Math.max(
+        state.gex_by_strike.reduce(
+          (acc, g) => acc + Math.abs(g.call_gex ?? 0) + Math.abs(g.put_gex ?? 0),
+          0
+        ),
+        1
+      ),
+    [state.gex_by_strike]
+  );
+
+  const maxAbsGex = useMemo(() => {
+    if (!overlayBars.length) return 1;
+    if (profileMode === "calls_puts") {
+      return Math.max(
+        ...overlayBars.map((g) => Math.max(Math.abs(g.call_gex), Math.abs(g.put_gex))),
+        1
+      );
+    }
+    return Math.max(...overlayBars.map((g) => Math.abs(g.net_gex)), 1);
+  }, [overlayBars, profileMode]);
+
+  const barHeight = useMemo(() => {
+    if (overlayBars.length < 2) return 6;
+    const ys = overlayBars.map((b) => b.y).sort((a, b) => a - b);
+    let minGap = 14;
+    for (let i = 1; i < ys.length; i++) {
+      const gap = ys[i] - ys[i - 1];
+      if (gap > 1 && gap < minGap) minGap = gap;
+    }
+    return Math.max(3, Math.min(7, Math.floor(minGap * 0.72)));
+  }, [overlayBars]);
+
   const gexVisible = showGexProfile && activePills.GEX;
   const activeUnit = unit ?? state.unit ?? state.ticker;
+  const cycleAnchor = () => {
+    setProfileAnchor((prev) => (prev === "open" ? "live" : prev === "live" ? "right" : "open"));
+  };
+  const anchorLabel = profileAnchor === "open" ? "Abertura" : profileAnchor === "live" ? "Preço" : "Direita";
+
+  const { axisX, liveX, flipY, plotWidth, plotHeight } = overlayLayout;
+  const leftAvail = Math.max(40, axisX - 16);
+  const rightAvail = Math.max(40, plotWidth - axisX - 16);
+  const halfSpan = Math.min(130, leftAvail, rightAvail);
+  const maxShare = maxAbsGex / totalGrossGex;
+  const scaleTicks = [-1, -0.5, 0, 0.5, 1];
 
   return (
     <div className="op-card">
@@ -407,6 +585,26 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
               {p}
             </button>
           ))}
+          {gexVisible && (
+            <>
+              <button
+                type="button"
+                className="op-pill active"
+                title="Alternar entre Calls/Puts bilateral e Net GEX"
+                onClick={() => setProfileMode((m) => (m === "calls_puts" ? "net" : "calls_puts"))}
+              >
+                {profileMode === "calls_puts" ? "Bilateral: Calls/Puts" : "Bilateral: Net"}
+              </button>
+              <button
+                type="button"
+                className="op-pill"
+                title="Alternar âncora horizontal do histograma GEX"
+                onClick={cycleAnchor}
+              >
+                Âncora: {anchorLabel}
+              </button>
+            </>
+          )}
         </div>
         {hoverInfo && (
           <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", color: "#9fb0c7" }}>
@@ -414,6 +612,14 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
             <b style={{ color: "#22c55e" }}>{hoverInfo.high.toFixed(2)}</b> L{" "}
             <b style={{ color: "#ef4444" }}>{hoverInfo.low.toFixed(2)}</b> C{" "}
             <b style={{ color: "#38bdf8" }}>{hoverInfo.close.toFixed(2)}</b>
+            {hoverInfo.strikeGex && (
+              <>
+                {" "}· Strike <b style={{ color: "#f8fafc" }}>{hoverInfo.strikeGex.strike.toFixed(0)}</b>{" "}
+                <span style={{ color: "#22d3ee" }}>C {fmtGexShort(hoverInfo.strikeGex.call_gex)}</span>{" "}
+                <span style={{ color: "#e879f9" }}>P {fmtGexShort(hoverInfo.strikeGex.put_gex)}</span>{" "}
+                <span style={{ color: "#f59e0b" }}>Net {fmtGexShort(hoverInfo.strikeGex.net_gex)}</span>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -422,31 +628,132 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 340 }} />
         {gexVisible && overlayBars.length > 0 && (
           <svg
+            width={plotWidth}
+            height={plotHeight}
+            viewBox={`0 0 ${plotWidth} ${plotHeight}`}
             style={{
               position: "absolute",
               top: 0,
-              right: 68,
-              width: 110,
-              height: "100%",
+              left: 0,
+              width: plotWidth,
+              height: plotHeight,
               pointerEvents: "none",
               zIndex: 4,
+              overflow: "visible",
             }}
           >
+            {flipY != null && (
+              <line
+                x1={0}
+                y1={flipY}
+                x2={plotWidth}
+                y2={flipY}
+                stroke="rgba(248, 250, 252, 0.65)"
+                strokeWidth={1.2}
+                strokeDasharray="4,4"
+              />
+            )}
+
+            {liveX != null && Math.abs(liveX - axisX) > 4 && (
+              <line
+                x1={liveX}
+                y1={6}
+                x2={liveX}
+                y2={plotHeight - 16}
+                stroke="rgba(241, 245, 249, 0.42)"
+                strokeWidth={1}
+                strokeDasharray="4,4"
+              />
+            )}
+
+            <line
+              x1={axisX}
+              y1={6}
+              x2={axisX}
+              y2={plotHeight - 16}
+              stroke="rgba(148, 163, 184, 0.55)"
+              strokeWidth={1}
+            />
+
             {overlayBars.map((g) => {
-              const w = Math.max(4, (Math.abs(g.net_gex) / maxAbsGex) * 92);
+              const hovered = hoverInfo?.strikeGex?.strike === g.strike;
+              const yTop = g.y - barHeight / 2;
+
+              if (profileMode === "calls_puts") {
+                const wPut = Math.abs(g.put_gex) > 0 ? Math.max(2, (Math.abs(g.put_gex) / maxAbsGex) * halfSpan) : 0;
+                const wCall = Math.abs(g.call_gex) > 0 ? Math.max(2, (Math.abs(g.call_gex) / maxAbsGex) * halfSpan) : 0;
+                return (
+                  <g key={g.strike}>
+                    {wPut > 0 && (
+                      <rect
+                        x={axisX - wPut}
+                        y={yTop}
+                        width={wPut}
+                        height={barHeight}
+                        rx={1.5}
+                        fill={hovered ? "rgba(232, 121, 249, 0.92)" : "rgba(217, 70, 239, 0.76)"}
+                        stroke={hovered ? "#fdf4ff" : "#e879f9"}
+                        strokeWidth={hovered ? 1.1 : 0.4}
+                      />
+                    )}
+                    {wCall > 0 && (
+                      <rect
+                        x={axisX}
+                        y={yTop}
+                        width={wCall}
+                        height={barHeight}
+                        rx={1.5}
+                        fill={hovered ? "rgba(34, 211, 238, 0.92)" : "rgba(6, 182, 212, 0.76)"}
+                        stroke={hovered ? "#ecfeff" : "#67e8f9"}
+                        strokeWidth={hovered ? 1.1 : 0.4}
+                      />
+                    )}
+                  </g>
+                );
+              }
+
+              const wNet = Math.max(2, (Math.abs(g.net_gex) / maxAbsGex) * halfSpan);
               const pos = g.net_gex >= 0;
               return (
                 <rect
                   key={g.strike}
-                  x={110 - w}
-                  y={g.y - 3}
-                  width={w}
-                  height={6}
+                  x={pos ? axisX : axisX - wNet}
+                  y={yTop}
+                  width={wNet}
+                  height={barHeight}
                   rx={1.5}
-                  fill={pos ? "rgba(34, 197, 94, 0.55)" : "rgba(239, 68, 68, 0.55)"}
-                  stroke={pos ? "#22c55e" : "#ef4444"}
-                  strokeWidth={0.5}
+                  fill={
+                    pos
+                      ? hovered
+                        ? "rgba(34, 211, 238, 0.92)"
+                        : "rgba(6, 182, 212, 0.78)"
+                      : hovered
+                        ? "rgba(232, 121, 249, 0.92)"
+                        : "rgba(217, 70, 239, 0.78)"
+                  }
+                  stroke={pos ? (hovered ? "#ecfeff" : "#67e8f9") : hovered ? "#fdf4ff" : "#e879f9"}
+                  strokeWidth={hovered ? 1.1 : 0.4}
                 />
+              );
+            })}
+
+            {scaleTicks.map((frac) => {
+              const x = axisX + frac * halfSpan;
+              const val = frac * maxShare;
+              const label = val === 0 ? "0.00" : `${val > 0 ? "+" : ""}${val.toFixed(2)}`;
+              return (
+                <text
+                  key={frac}
+                  x={x}
+                  y={plotHeight - 4}
+                  textAnchor="middle"
+                  fill="#f59e0b"
+                  fontSize={9}
+                  fontWeight={700}
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {label}
+                </text>
               );
             })}
           </svg>
