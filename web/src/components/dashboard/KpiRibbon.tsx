@@ -39,7 +39,7 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
             </span>
           </span>
           {unitOptions.length > 1 ? (
-            <span style={{ display: "inline-flex", gap: 3 }}>
+            <span style={{ display: "inline-flex", gap: 3, flexWrap: "wrap" }}>
               {unitOptions.map((u) => (
                 <button
                   key={u}

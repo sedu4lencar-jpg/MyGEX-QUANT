@@ -93,7 +93,7 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
       </div>
 
       {/* 8 Metrics */}
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(8, 1fr)", gap: 6, marginBottom: 8, fontSize: 10, fontFamily: "JetBrains Mono" }}>
+      <div className="op-daymap-metrics">
         <div style={{ background: "#0a0f19", padding: 6, borderRadius: 5 }}>
           <div className="op-muted" style={{ fontSize: 9 }}>Abertura do dia</div>
           <div>{day_map.open.toFixed(2)}</div>
@@ -132,7 +132,7 @@ export default function DayMapZones({ state, unit, unitOptions, onSelectUnit }: 
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: 10, flex: 1, overflowY: "auto" }}>
+      <div className="op-daymap-body">
         <div>
           {renderZoneGroup("ACIMA", zones.ACIMA, "#22c55e")}
           {renderZoneGroup("NO PREÇO", zones.NO_PRECO, "#ef4444")}

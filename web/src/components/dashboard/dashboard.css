@@ -43,7 +43,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   margin-bottom: 8px;
   font-size: 11px;
   font-weight: 700;
@@ -55,7 +56,9 @@
 .op-drag-handle {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
+  min-width: 0;
 }
 
 .op-dashboard.customizing .op-drag-handle {
@@ -87,6 +90,25 @@
   }
 }
 
+@media (max-width: 640px) {
+  .op-dashboard {
+    padding: 8px 6px 24px;
+  }
+  .op-card {
+    padding: 8px 9px;
+  }
+  .op-kpi-ribbon {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .op-kpi-card {
+    padding: 7px 9px;
+  }
+  .op-kpi-value {
+    font-size: 15px;
+  }
+}
+
 .op-kpi-card {
   background: #0f1521;
   border: 1px solid #1a2333;
@@ -96,6 +118,7 @@
   flex-direction: column;
   justify-content: space-between;
   gap: 3px;
+  min-width: 0;
 }
 
 .op-kpi-label {
@@ -106,6 +129,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .op-kpi-value {
@@ -235,12 +260,101 @@
   overflow: auto;
 }
 
+.op-risk-gauge-row {
+  background: #0a0f19;
+  border: 1px solid #182131;
+  border-radius: 6px;
+  padding: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  overflow: auto;
+}
+
+.op-sectors-split {
+  display: grid;
+  grid-template-columns: 0.95fr 1.15fr;
+  gap: 8px;
+  align-items: center;
+  flex: 1;
+}
+
+.op-daymap-metrics {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 10px;
+  font-family: "JetBrains Mono", monospace;
+}
+
+.op-daymap-body {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+  gap: 10px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.op-footer-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  height: 100%;
+}
+
+.op-readings-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.op-beyond-kpis {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.op-beyond-tables {
+  display: grid;
+  grid-template-columns: 1fr 0.9fr 1.2fr;
+  gap: 10px;
+}
+
+.op-heatmap-cols {
+  display: grid;
+  grid-template-columns: 1.1fr 1.1fr 0.85fr;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
 @container (max-width: 880px) {
   .op-spark-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .op-risk-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .op-daymap-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .op-beyond-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 680px) {
+  .op-daymap-body {
+    grid-template-columns: 1fr;
+  }
+  .op-footer-grid {
+    grid-template-columns: 1fr;
+  }
+  .op-beyond-tables {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -249,6 +363,37 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .op-risk-grid {
+    grid-template-columns: 1fr;
+  }
+  .op-heatmap-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
+@container (max-width: 440px) {
+  .op-risk-gauge-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .op-sectors-split {
+    grid-template-columns: 1fr;
+  }
+  .op-daymap-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .op-beyond-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .op-readings-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .op-footer-grid {
+    grid-template-columns: 1fr;
+  }
+  .op-beyond-tables {
     grid-template-columns: 1fr;
   }
 }

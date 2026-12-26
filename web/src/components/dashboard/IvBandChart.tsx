@@ -85,13 +85,20 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
   }, [ivAtmPct, horizonteMin, diasUteis, minutosDia, usarCarry, carrySpreadPct, zStep, pBase]);
 
   const allBars = state.candles_m1;
+  const allBarsRef = useRef(allBars);
+  allBarsRef.current = allBars;
+  const winLabelRef = useRef(winLabel);
+  winLabelRef.current = winLabel;
+  const tickerUnitRef = useRef(`ivband:${state.ticker}:${state.unit}`);
+  tickerUnitRef.current = `ivband:${state.ticker}:${state.unit}`;
 
   const applyWindowRange = (label: string) => {
     const chart = chartRef.current;
-    if (!chart || !allBars.length) return;
+    const bars = allBarsRef.current;
+    if (!chart || !bars.length) return;
     const w = WINDOWS.find((x) => x.label === label) ?? WINDOWS[2];
-    const total = allBars.length;
-    if (w.bars >= total) {
+    const total = bars.length;
+    if (w.bars >= total || total <= 12) {
       chart.timeScale().fitContent();
     } else {
       chart.timeScale().setVisibleLogicalRange({
@@ -100,6 +107,8 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
       });
     }
   };
+  const applyWindowRef = useRef(applyWindowRange);
+  applyWindowRef.current = applyWindowRange;
 
   const handleSelectWindow = (label: string) => {
     setWinLabel(label);
@@ -156,8 +165,8 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
         mouseWheel: true,
         pinch: true,
       },
-      width: el.clientWidth,
-      height: Math.max(el.clientHeight, 190),
+      width: Math.max(el.clientWidth, 260),
+      height: Math.max(el.clientHeight, 220),
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
@@ -196,10 +205,17 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
 
     const ro = new ResizeObserver(() => {
       if (containerRef.current && chartRef.current) {
-        chartRef.current.applyOptions({
-          width: containerRef.current.clientWidth,
-          height: Math.max(containerRef.current.clientHeight, 190),
-        });
+        const cw = containerRef.current.clientWidth;
+        const ch = Math.max(containerRef.current.clientHeight, 220);
+        if (cw >= 80) {
+          chartRef.current.applyOptions({ width: cw, height: ch });
+          const curBars = allBarsRef.current;
+          const fitKey = `${tickerUnitRef.current}:${curBars.length >= 10 ? "full" : "thin"}`;
+          if (curBars.length > 0 && didFitRef.current !== fitKey) {
+            applyWindowRef.current(winLabelRef.current);
+            didFitRef.current = fitKey;
+          }
+        }
       }
     });
     ro.observe(el);
@@ -226,8 +242,9 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
       }))
     );
 
-    const fitKey = `ivband:${state.ticker}:${state.unit}`;
-    if (allBars.length > 0 && didFitRef.current !== fitKey) {
+    const cw = containerRef.current?.clientWidth ?? 0;
+    const fitKey = `ivband:${state.ticker}:${state.unit}:${allBars.length >= 10 ? "full" : "thin"}`;
+    if (allBars.length > 0 && cw >= 80 && didFitRef.current !== fitKey) {
       applyWindowRange(winLabel);
       didFitRef.current = fitKey;
     }
@@ -458,8 +475,8 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
         </div>
       )}
 
-      <div style={{ position: "relative", flex: 1, minHeight: 190 }}>
-        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 190 }} />
+      <div style={{ position: "relative", flex: 1, minHeight: 220 }}>
+        <div ref={containerRef} style={{ width: "100%", height: "100%", minHeight: 220 }} />
       </div>
 
       {/* Bottom 30-day & intraday IV ATM curve strip */}
@@ -472,12 +489,13 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
             border: "1px solid #182131",
             borderRadius: 6,
             display: "flex",
+            flexWrap: "wrap",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 12,
+            gap: 8,
           }}
         >
-          <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", minWidth: 185 }}>
+          <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", minWidth: 140 }}>
             <div className="op-muted" style={{ fontSize: 9 }}>
               TENDÊNCIA IV 30D ({state.ticker})
             </div>
@@ -508,12 +526,12 @@ export default function IvBandChart({ state, unit, unitOptions, onSelectUnit }: 
               })
               .join(" ");
             return (
-              <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ flex: 1 }}>
+              <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" style={{ flex: 1, minWidth: 110 }}>
                 <path d={pts} fill="none" stroke="#e040fb" strokeWidth="1.6" />
               </svg>
             );
           })()}
-          <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", textAlign: "right", minWidth: 130 }}>
+          <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", textAlign: "right", minWidth: 105 }}>
             <div className="op-muted" style={{ fontSize: 9 }}>FAIXA ±1σ (5 NÍVEIS)</div>
             <div>
               {bsMath.levels[15]?.price.toFixed(1)} – {bsMath.levels[25]?.price.toFixed(1)}

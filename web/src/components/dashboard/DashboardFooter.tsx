@@ -64,9 +64,9 @@ export default function DashboardFooter({ state, unit, unitOptions, onSelectUnit
   const hovered = hoverIdx != null && bars[hoverIdx] ? bars[hoverIdx] : null;
 
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+    <div className="op-footer-grid">
       {/* Left column: Vertical GEX by strike + Sessões */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
         <div className="op-card">
           <div className="op-card-header">
             <span className="op-drag-handle" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
@@ -155,18 +155,51 @@ export default function DashboardFooter({ state, unit, unitOptions, onSelectUnit
                 />
               );
             })}
-            {flipIdx >= 0 && (
-              <g>
-                <line x1={xOfIdx(flipIdx)} y1="12" x2={xOfIdx(flipIdx)} y2={svgH - 14} stroke="#eab308" strokeDasharray="3,3" strokeWidth="1" />
-                <text x={xOfIdx(flipIdx) - 3} y="12" textAnchor="end" fill="#eab308" fontSize="8.5" fontFamily="JetBrains Mono">flip</text>
-              </g>
-            )}
-            {spotIdx >= 0 && (
-              <g>
-                <line x1={xOfIdx(spotIdx)} y1="12" x2={xOfIdx(spotIdx)} y2={svgH - 14} stroke="#e2e8f0" strokeWidth="1.2" />
-                <text x={xOfIdx(spotIdx) + 3} y="12" textAnchor="start" fill="#e2e8f0" fontSize="8.5" fontFamily="JetBrains Mono">preço</text>
-              </g>
-            )}
+            {(() => {
+              const fx = flipIdx >= 0 ? xOfIdx(flipIdx) : -1;
+              const sx = spotIdx >= 0 ? xOfIdx(spotIdx) : -1;
+              const flipLeftOfSpot = flipIdx <= spotIdx;
+              const samePos = flipIdx >= 0 && spotIdx >= 0 && Math.abs(fx - sx) < 4;
+              const flipAnchor = fx < 38 ? "start" : (samePos ? "end" : flipLeftOfSpot ? "end" : "start");
+              const flipX = flipAnchor === "start" ? fx + 3 : fx - 3;
+              const spotAnchor = sx > svgW - 44 ? "end" : (samePos ? "start" : flipLeftOfSpot ? "start" : "end");
+              const spotX = spotAnchor === "start" ? sx + 3 : sx - 3;
+              const overlapSameSide = flipIdx >= 0 && spotIdx >= 0 && Math.abs(fx - sx) < 48 && flipAnchor === spotAnchor;
+              return (
+                <>
+                  {flipIdx >= 0 && (
+                    <g>
+                      <line x1={fx} y1="12" x2={fx} y2={svgH - 14} stroke="#eab308" strokeDasharray="3,3" strokeWidth="1" />
+                      <text
+                        x={flipX}
+                        y="11"
+                        textAnchor={flipAnchor}
+                        fill="#eab308"
+                        fontSize="8.5"
+                        fontFamily="JetBrains Mono"
+                      >
+                        flip
+                      </text>
+                    </g>
+                  )}
+                  {spotIdx >= 0 && (
+                    <g>
+                      <line x1={sx} y1="12" x2={sx} y2={svgH - 14} stroke="#e2e8f0" strokeWidth="1.2" />
+                      <text
+                        x={spotX}
+                        y={samePos || overlapSameSide ? "21" : "11"}
+                        textAnchor={spotAnchor}
+                        fill="#e2e8f0"
+                        fontSize="8.5"
+                        fontFamily="JetBrains Mono"
+                      >
+                        preço
+                      </text>
+                    </g>
+                  )}
+                </>
+              );
+            })()}
             {hoverIdx != null && hovered && (
               <g>
                 <line x1={xOfIdx(hoverIdx)} y1="14" x2={xOfIdx(hoverIdx)} y2={svgH - 14} stroke="#38bdf8" strokeDasharray="2,2" strokeWidth="0.9" />
@@ -265,7 +298,7 @@ export default function DashboardFooter({ state, unit, unitOptions, onSelectUnit
         </div>
 
         {readings.length > 0 && (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8 }}>
+          <div className="op-readings-grid">
             {readings.map((r) => (
               <div key={r.horizon} style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8 }}>
                 <div className="op-muted" style={{ fontSize: 9, fontWeight: 700 }}>LEITURA {r.horizon}</div>

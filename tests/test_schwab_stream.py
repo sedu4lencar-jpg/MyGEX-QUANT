@@ -108,3 +108,30 @@ def test_stabilize_daily_levels_locks_until_relevant_shift():
     assert lv3["cw_0dte"] == 683.0 and lv3["pw_0dte"] == 680.0 and lv3["gamma_flip"] == 677.5
 
 
+def test_demo_universe_seeds_qqq_spy_m1_candles():
+    st = HybridMarketState(demo=True)
+    for tk in ("NDX", "QQQ", "SPX", "SPY", "GLD", "SLV", "IBIT"):
+        bars = st.candles_m1.get(tk, [])
+        assert len(bars) >= 1000, f"{tk} expected >=1000 M1 bars, got {len(bars)}"
+        assert any(b["h"] > b["l"] for b in bars[-50:]), f"{tk} bars should not be flat"
+        assert tk in st.chains and len(st.chains[tk]) > 0
+
+
+def test_ensure_ticker_hydrated_fills_when_single_tick_present(monkeypatch):
+    st = HybridMarketState(demo=False)
+    st._upsert_m1_tick("QQQ", 611.80)
+    assert len(st.candles_m1["QQQ"]) == 1
+    worker = SchwabStreamWorker(st)
+    import gexlab.sources.free_realtime as fr
+    import gexlab.sources.schwab as schwab_mod
+
+    monkeypatch.setattr(schwab_mod, "connected", lambda: False)
+    sample_bars = [
+        {"time": 1_700_000_000 + i * 60, "o": 610.0 + i * 0.1, "h": 610.5 + i * 0.1, "l": 609.5 + i * 0.1, "c": 610.2 + i * 0.1, "v": 1000}
+        for i in range(60)
+    ]
+    monkeypatch.setattr(fr, "fetch_yahoo_history", lambda *a, **kw: {"bars": sample_bars, "price": 615.9, "prev_close": 610.0})
+    worker.ensure_ticker_hydrated("QQQ")
+    assert len(st.candles_m1["QQQ"]) >= 60
+
+

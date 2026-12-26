@@ -131,37 +131,49 @@ function InteractiveSpark({
       <line x1="0" y1={plotH * 0.75} x2={plotW} y2={plotH * 0.75} stroke="#1a2333" strokeDasharray="2,2" />
       <polyline fill="none" stroke={color} strokeWidth="1.5" points={coords} />
 
-      <text x={w - 2} y="10" textAnchor="end" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">
-        {max.toFixed(decimals)}
-      </text>
-      <text x={w - 2} y={plotH - 2} textAnchor="end" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">
-        {min.toFixed(decimals)}
-      </text>
+      {(() => {
+        const badgeY = Math.max(8, Math.min(plotH - 10, lastY)) - 6;
+        const showMax = badgeY > 14;
+        const showMin = badgeY + 12 < plotH - 12;
+        return (
+          <>
+            {showMax && (
+              <text x={w - 2} y="10" textAnchor="end" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">
+                {max.toFixed(decimals)}
+              </text>
+            )}
+            {showMin && (
+              <text x={w - 2} y={plotH - 2} textAnchor="end" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">
+                {min.toFixed(decimals)}
+              </text>
+            )}
+            {hIdx != null && hVal != null ? (
+              <g>
+                <line x1={hX} y1="2" x2={hX} y2={plotH} stroke="#64748b" strokeDasharray="2,2" strokeWidth="1" />
+                <circle cx={hX} cy={hY} r="2.6" fill="#38bdf8" stroke="#0a0e17" strokeWidth="1" />
+                <rect x={Math.min(plotW - 62, Math.max(2, hX - 31))} y="2" width="62" height="13" rx="2" fill="#1e293b" stroke="#38bdf8" strokeWidth="0.6" />
+                <text
+                  x={Math.min(plotW - 31, Math.max(33, hX))}
+                  y="11"
+                  textAnchor="middle"
+                  fill="#f8fafc"
+                  fontSize="7"
+                  fontFamily="JetBrains Mono"
+                >
+                  {`${fmtTimeHm(slice[hIdx].ts)} ${hVal.toFixed(decimals)}`}
+                </text>
+              </g>
+            ) : null}
 
-      {hIdx != null && hVal != null ? (
-        <g>
-          <line x1={hX} y1="2" x2={hX} y2={plotH} stroke="#64748b" strokeDasharray="2,2" strokeWidth="1" />
-          <circle cx={hX} cy={hY} r="2.6" fill="#38bdf8" stroke="#0a0e17" strokeWidth="1" />
-          <rect x={Math.min(plotW - 62, Math.max(2, hX - 31))} y="2" width="62" height="13" rx="2" fill="#1e293b" stroke="#38bdf8" strokeWidth="0.6" />
-          <text
-            x={Math.min(plotW - 31, Math.max(33, hX))}
-            y="11"
-            textAnchor="middle"
-            fill="#f8fafc"
-            fontSize="7"
-            fontFamily="JetBrains Mono"
-          >
-            {`${fmtTimeHm(slice[hIdx].ts)} ${hVal.toFixed(decimals)}`}
-          </text>
-        </g>
-      ) : null}
-
-      <g transform={`translate(${plotW + 2}, ${Math.max(8, Math.min(plotH - 10, lastY)) - 6})`}>
-        <rect width="40" height="12" rx="2" fill={color} />
-        <text x="20" y="9" textAnchor="middle" fill="#0a0e17" fontSize="7.5" fontWeight="700" fontFamily="JetBrains Mono">
-          {lastPlotVal.toFixed(decimals)}
-        </text>
-      </g>
+            <g transform={`translate(${plotW + 2}, ${badgeY})`}>
+              <rect width="40" height="12" rx="2" fill={color} />
+              <text x="20" y="9" textAnchor="middle" fill="#0a0e17" fontSize="7.5" fontWeight="700" fontFamily="JetBrains Mono">
+                {lastPlotVal.toFixed(decimals)}
+              </text>
+            </g>
+          </>
+        );
+      })()}
 
       <text x="2" y={h - 2} textAnchor="start" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">{tStart}</text>
       <text x={plotW * 0.5} y={h - 2} textAnchor="middle" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">{tMid}</text>
@@ -244,7 +256,7 @@ export default function MacroSparklines({ data, windowVal, liveMode, onChangeWin
               className="op-spark-box"
               style={{ borderColor: view.frac < 1 || isExp ? "#3b82f6" : "#182131" }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 11, fontWeight: 700, gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", fontSize: 11, fontWeight: 700, gap: 4 }}>
                 <span>
                   {k} <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>{meta.sub}</span>
                 </span>

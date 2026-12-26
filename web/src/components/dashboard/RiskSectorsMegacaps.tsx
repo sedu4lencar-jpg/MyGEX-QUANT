@@ -41,7 +41,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
       </div>
       <div className="op-risk-grid">
         {/* Col 1: Gauge + 5-asset table side by side */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", gap: 8, alignItems: "center", minWidth: 0, overflow: "auto" }}>
+        <div className="op-risk-gauge-row">
           <div
             style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}
             title={roro.absorption_ratio != null ? `β EWMA vs SPX · Absorption Ratio: ${Math.round(roro.absorption_ratio * 100)}%` : undefined}
@@ -95,13 +95,13 @@ export default function RiskSectorsMegacaps({ state }: Props) {
 
         {/* Col 2: Setores do Nasdaq (interactive chart + table) */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "auto", minWidth: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4, gap: 6 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", fontSize: 10.5, fontWeight: 700, marginBottom: 4, gap: 6 }}>
             <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· índices sintéticos — ações ponderadas por valor de mercado · % desde o fechamento</span></span>
             <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", whiteSpace: "nowrap" }}>
               {activeSector ? `${activeSector.sector}: ${activeSector.day_pct >= 0 ? "+" : ""}${activeSector.day_pct.toFixed(2)}%` : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "0.95fr 1.15fr", gap: 8, alignItems: "center", flex: 1 }}>
+          <div className="op-sectors-split">
             {(() => {
               const w = 155;
               const h = 98;
@@ -145,7 +145,7 @@ export default function RiskSectorsMegacaps({ state }: Props) {
                   <th>Setor</th>
                   <th>DIA</th>
                   <th>15M</th>
-                  <th>= PTS NQ</th>
+                  <th style={{ whiteSpace: "nowrap" }}>= PTS NQ</th>
                 </tr>
               </thead>
               <tbody>

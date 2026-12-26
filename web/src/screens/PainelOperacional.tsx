@@ -20,7 +20,7 @@ import { convertDashboardState } from "../lib/unitTransform";
 import LiveMap from "./LiveMap";
 import "../components/dashboard/dashboard.css";
 
-const LAYOUT_KEY = "gexlab.painel.layout.v7";
+const LAYOUT_KEY = "gexlab.painel.layout.v8";
 const PANEL_UNITS_KEY = "gexlab.painel.units.v1";
 const VISIBILITY_KEY = "gexlab.painel.visibility.v1";
 
@@ -48,18 +48,66 @@ const PANEL_CATALOG: PanelMeta[] = [
 ];
 
 const DEFAULT_LAYOUT: LayoutItem[] = [
-  { i: "sparklines", x: 0, y: 0, w: 12, h: 5, minW: 4, minH: 4 },
-  { i: "risk_sectors", x: 0, y: 5, w: 12, h: 8, minW: 4, minH: 5 },
-  { i: "main_chart", x: 0, y: 13, w: 8, h: 13, minW: 4, minH: 6 },
-  { i: "heatmap", x: 8, y: 13, w: 4, h: 13, minW: 3, minH: 6 },
-  { i: "iv_band", x: 0, y: 26, w: 12, h: 12, minW: 4, minH: 6 },
-  { i: "folego", x: 0, y: 38, w: 12, h: 6, minW: 4, minH: 4 },
-  { i: "ruler", x: 0, y: 44, w: 4, h: 9, minW: 3, minH: 5 },
-  { i: "day_map", x: 4, y: 44, w: 8, h: 9, minW: 4, minH: 5 },
-  { i: "footer", x: 0, y: 53, w: 12, h: 11, minW: 4, minH: 6 },
-  { i: "expiry_matrix", x: 0, y: 64, w: 12, h: 8, minW: 4, minH: 5 },
-  { i: "beyond_gex", x: 0, y: 72, w: 12, h: 10, minW: 4, minH: 6 },
+  { i: "sparklines", x: 0, y: 0, w: 12, h: 6, minW: 4, minH: 5 },
+  { i: "risk_sectors", x: 0, y: 6, w: 12, h: 9, minW: 4, minH: 6 },
+  { i: "main_chart", x: 0, y: 15, w: 8, h: 14, minW: 4, minH: 8 },
+  { i: "heatmap", x: 8, y: 15, w: 4, h: 14, minW: 3, minH: 8 },
+  { i: "iv_band", x: 0, y: 29, w: 12, h: 14, minW: 4, minH: 8 },
+  { i: "folego", x: 0, y: 43, w: 12, h: 7, minW: 4, minH: 5 },
+  { i: "ruler", x: 0, y: 50, w: 4, h: 10, minW: 3, minH: 6 },
+  { i: "day_map", x: 4, y: 50, w: 8, h: 10, minW: 4, minH: 6 },
+  { i: "footer", x: 0, y: 60, w: 12, h: 12, minW: 4, minH: 7 },
+  { i: "expiry_matrix", x: 0, y: 72, w: 12, h: 9, minW: 4, minH: 6 },
+  { i: "beyond_gex", x: 0, y: 81, w: 12, h: 11, minW: 4, minH: 7 },
 ];
+
+const STACK_HEIGHTS_NARROW: Record<string, number> = {
+  sparklines: 12,
+  risk_sectors: 18,
+  main_chart: 15,
+  heatmap: 17,
+  iv_band: 17,
+  folego: 10,
+  ruler: 10,
+  day_map: 17,
+  footer: 20,
+  expiry_matrix: 10,
+  beyond_gex: 22,
+};
+
+const STACK_HEIGHTS_TABLET: Record<string, number> = {
+  sparklines: 9,
+  risk_sectors: 12,
+  main_chart: 14,
+  heatmap: 13,
+  iv_band: 15,
+  folego: 7,
+  ruler: 9,
+  day_map: 13,
+  footer: 15,
+  expiry_matrix: 10,
+  beyond_gex: 15,
+};
+
+function buildStackedLayout(items: Layout, cols: number): LayoutItem[] {
+  const ordered = [...items].sort((a, b) => (a.y - b.y) || (a.x - b.x));
+  const heights = cols <= 2 ? STACK_HEIGHTS_NARROW : STACK_HEIGHTS_TABLET;
+  let yCursor = 0;
+  return ordered.map((it) => {
+    const h = heights[it.i] ?? Math.max(it.h, 10);
+    const out: LayoutItem = {
+      ...it,
+      x: 0,
+      y: yCursor,
+      w: cols,
+      h,
+      minW: cols,
+      minH: Math.min(it.minH ?? 5, h),
+    };
+    yCursor += h;
+    return out;
+  });
+}
 
 const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
   hidden: string[];
@@ -78,11 +126,11 @@ const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
     showLiveMap: false,
     showKpiRibbon: true,
     layout: [
-      { i: "main_chart", x: 0, y: 0, w: 8, h: 13, minW: 4, minH: 6 },
-      { i: "ruler", x: 8, y: 0, w: 4, h: 13, minW: 3, minH: 5 },
-      { i: "iv_band", x: 0, y: 13, w: 12, h: 11, minW: 4, minH: 6 },
-      { i: "risk_sectors", x: 0, y: 24, w: 12, h: 7, minW: 4, minH: 5 },
-      { i: "day_map", x: 0, y: 31, w: 12, h: 8, minW: 4, minH: 5 },
+      { i: "main_chart", x: 0, y: 0, w: 8, h: 14, minW: 4, minH: 8 },
+      { i: "ruler", x: 8, y: 0, w: 4, h: 14, minW: 3, minH: 6 },
+      { i: "iv_band", x: 0, y: 14, w: 12, h: 14, minW: 4, minH: 8 },
+      { i: "risk_sectors", x: 0, y: 28, w: 12, h: 9, minW: 4, minH: 6 },
+      { i: "day_map", x: 0, y: 37, w: 12, h: 10, minW: 4, minH: 6 },
       ...DEFAULT_LAYOUT.filter((it) => ["sparklines", "heatmap", "folego", "footer", "expiry_matrix", "beyond_gex"].includes(it.i)),
     ],
   },
@@ -91,9 +139,9 @@ const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
     showLiveMap: false,
     showKpiRibbon: true,
     layout: [
-      { i: "main_chart", x: 0, y: 0, w: 9, h: 14, minW: 4, minH: 6 },
-      { i: "ruler", x: 9, y: 0, w: 3, h: 14, minW: 3, minH: 5 },
-      { i: "iv_band", x: 0, y: 14, w: 12, h: 11, minW: 4, minH: 6 },
+      { i: "main_chart", x: 0, y: 0, w: 9, h: 15, minW: 4, minH: 8 },
+      { i: "ruler", x: 9, y: 0, w: 3, h: 15, minW: 3, minH: 6 },
+      { i: "iv_band", x: 0, y: 15, w: 12, h: 14, minW: 4, minH: 8 },
       ...DEFAULT_LAYOUT.filter((it) => !["main_chart", "ruler", "iv_band"].includes(it.i)),
     ],
   },
@@ -332,7 +380,10 @@ export default function PainelOperacional({
     }
   }, []);
 
+  const [activeBp, setActiveBp] = useState<string>("lg");
+
   const handleLayoutChange = (nextVisible: Layout) => {
+    if ((activeBp !== "lg" && activeBp !== "md") || width < 996) return;
     const nextMap = new Map(nextVisible.map((it) => [it.i, it]));
     setLayout((prev) => {
       const merged = prev.map((it) => nextMap.get(it.i) ?? it);
@@ -373,6 +424,10 @@ export default function PainelOperacional({
     const hiddenSet = new Set(visibility.hidden);
     return layout.filter((it) => !hiddenSet.has(it.i));
   }, [layout, visibility.hidden]);
+
+  const smLayout = useMemo(() => buildStackedLayout(visibleLayout, 6), [visibleLayout]);
+  const xsLayout = useMemo(() => buildStackedLayout(visibleLayout, 4), [visibleLayout]);
+  const xxsLayout = useMemo(() => buildStackedLayout(visibleLayout, 2), [visibleLayout]);
 
   const visiblePanelKeys = useMemo(() => {
     const hiddenSet = new Set(visibility.hidden);
@@ -677,13 +732,20 @@ export default function PainelOperacional({
             <ResponsiveGridLayout
               className="layout"
               width={width}
-              layouts={{ lg: visibleLayout, md: visibleLayout }}
+              layouts={{
+                lg: visibleLayout,
+                md: visibleLayout,
+                sm: smLayout,
+                xs: xsLayout,
+                xxs: xxsLayout,
+              }}
               breakpoints={{ lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 }}
               cols={{ lg: 12, md: 12, sm: 6, xs: 4, xxs: 2 }}
               rowHeight={38}
-              margin={[10, 10]}
-              dragConfig={{ enabled: customizing, handle: ".op-drag-handle" }}
-              resizeConfig={{ enabled: customizing }}
+              margin={width < 640 ? [8, 8] : [10, 10]}
+              dragConfig={{ enabled: customizing && (activeBp === "lg" || activeBp === "md"), handle: ".op-drag-handle" }}
+              resizeConfig={{ enabled: customizing && (activeBp === "lg" || activeBp === "md") }}
+              onBreakpointChange={(bp: string) => setActiveBp(bp)}
               onLayoutChange={(cur: Layout) => handleLayoutChange(cur)}
             >
               {visiblePanelKeys.map((key) => (

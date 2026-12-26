@@ -97,6 +97,27 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
       }
     }
 
+    const spotYRaw = Math.max(topPad, Math.min(maxAllowed, yRaw(spot)));
+    // Keep at least 16px vertical clearance between any level label row and the spot pill
+    for (let i = 0; i < ys.length; i++) {
+      const d = ys[i] - spotYRaw;
+      if (Math.abs(d) < 16) {
+        ys[i] = d >= 0 ? spotYRaw + 16 : spotYRaw - 16;
+      }
+    }
+    for (let i = 1; i < ys.length; i++) {
+      if (ys[i] - ys[i - 1] < minGap) {
+        ys[i] = ys[i - 1] + minGap;
+      }
+    }
+    if (ys.length && ys[ys.length - 1] > maxAllowed) {
+      const ov = ys[ys.length - 1] - maxAllowed;
+      for (let i = 0; i < ys.length; i++) ys[i] -= ov;
+      for (let i = ys.length - 2; i >= 0; i--) {
+        if (ys[i + 1] - ys[i] < minGap) ys[i] = ys[i + 1] - minGap;
+      }
+    }
+
     const maxAbsGex = Math.max(1, ...state.gex_by_strike.map((g) => Math.abs(g.net_gex)));
     const rows = sorted.map((it, idx) => {
       const gVal = findNearestGex(it.price);
@@ -110,7 +131,7 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
       };
     });
 
-    const spotY = Math.max(topPad, Math.min(maxAllowed, yRaw(spot)));
+    const spotY = spotYRaw;
     const flipItem = rows.find((r) => r.key === "flip");
     const flipY = flipItem ? flipItem.y : height * 0.55;
 
@@ -234,7 +255,7 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
                   {it.label}
                 </text>
                 {/* Right price + delta + sigma */}
-                <text x={axisX + 30} y={it.y + 3.5} fill="#f1f5f9" fontSize="10.5" fontWeight="700" fontFamily="JetBrains Mono">
+                <text x={axisX + 34} y={it.y + 3.5} fill="#f1f5f9" fontSize="10.5" fontWeight="700" fontFamily="JetBrains Mono">
                   {it.price.toFixed(2)}
                 </text>
                 <text x={w - 8} y={it.y + 3.5} textAnchor="end" fill="#8b9bb4" fontSize="9.5" fontFamily="JetBrains Mono">
@@ -247,8 +268,8 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
           {/* Spot price pill across spine */}
           <g>
             <line x1={axisX - 54} y1={positioned.spotY} x2={axisX + 54} y2={positioned.spotY} stroke="#e2e8f0" strokeDasharray="3,2" strokeWidth="1" />
-            <rect x={axisX - 36} y={positioned.spotY - 9} width="72" height="18" rx="4" fill="#f8fafc" stroke="#38bdf8" strokeWidth="1" />
-            <text x={axisX} y={positioned.spotY + 3.5} textAnchor="middle" fill="#0f172a" fontSize="10.5" fontWeight="800" fontFamily="JetBrains Mono">
+            <rect x={axisX - 28} y={positioned.spotY - 9} width="56" height="18" rx="4" fill="#f8fafc" stroke="#38bdf8" strokeWidth="1" />
+            <text x={axisX} y={positioned.spotY + 3.5} textAnchor="middle" fill="#0f172a" fontSize="10" fontWeight="800" fontFamily="JetBrains Mono">
               {spot.toFixed(2)}
             </text>
           </g>

@@ -65,7 +65,7 @@ export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUni
             )}
           </span>
         </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(8, minmax(0, 1fr))", gap: 8 }}>
+        <div className="op-beyond-kpis">
           {kpiCards.map((c) => (
             <div key={c.label} style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: "8px 10px" }}>
               <div className="op-muted" style={{ fontSize: 9, fontWeight: 700 }}>{c.label}</div>
@@ -79,7 +79,7 @@ export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUni
       </div>
 
       {/* 3 columns: Superfície por vencimento | Exposições por preço | Fluxo do dia */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 0.9fr 1.2fr", gap: 10 }}>
+      <div className="op-beyond-tables">
         {/* 1. Superfície por vencimento */}
         <div className="op-card">
           <div className="op-card-header">

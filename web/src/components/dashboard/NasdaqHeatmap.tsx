@@ -65,7 +65,7 @@ export default function NasdaqHeatmap({ state }: Props) {
       </div>
 
       {/* Proportional 3-column sector treemap */}
-      <div style={{ display: "grid", gridTemplateColumns: "1.1fr 1.1fr 0.85fr", gap: 2, flex: 1, minHeight: 280 }}>
+      <div className="op-heatmap-cols">
         {/* Col 1: Tecnologia */}
         <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
           <div style={{ fontSize: 9.5, color: "#8b9bb4" }}>

@@ -75,7 +75,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         st._init_demo_universe()
     tk = (ticker or "NDX").strip().upper()
     st.active_ticker = tk
-    if not config.is_demo() and not st.candles_m1.get(tk):
+    if not config.is_demo() and len(st.candles_m1.get(tk) or []) < 30:
         try:
             WORKER.ensure_ticker_hydrated(tk)
         except Exception:

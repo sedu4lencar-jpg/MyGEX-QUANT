@@ -126,15 +126,16 @@ class HybridMarketState:
             "GLD": 244.5, "SLV": 28.2, "IBIT": 54.8,
         })
         self.session_open.update({
-            "NDX": 21180.0, "NQ": 21255.0, "SPX": 5965.0,
+            "NDX": 21180.0, "NQ": 21255.0, "QQQ": 516.5, "SPX": 5965.0, "SPY": 595.0,
             "GLD": 243.8, "SLV": 28.0, "IBIT": 54.2,
         })
         self.prev_close.update({
-            "NDX": 21145.0, "NQ": 21220.0, "SPX": 5955.0,
+            "NDX": 21145.0, "NQ": 21220.0, "QQQ": 515.6, "SPX": 5955.0, "SPY": 594.0,
             "GLD": 243.2, "SLV": 27.9, "IBIT": 53.9,
         })
         self.overnight_hi_lo.update({
-            "NDX": (21265.0, 21120.0), "NQ": (21340.0, 21195.0), "SPX": (5992.0, 5948.0),
+            "NDX": (21265.0, 21120.0), "NQ": (21340.0, 21195.0), "QQQ": (518.6, 515.1),
+            "SPX": (5992.0, 5948.0), "SPY": (597.8, 593.2),
             "GLD": (245.1, 242.9), "SLV": (28.5, 27.7), "IBIT": (55.4, 53.5),
         })
         now_demo = datetime.now(timezone.utc)
@@ -179,7 +180,7 @@ class HybridMarketState:
 
         # Generate 7440 M1 candles (~5.1 days = 124h) so 1h (124) & 4h (31) have >= 30 closed bars
         n_m1 = 7440
-        for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+        for tk in ("NDX", "QQQ", "SPX", "SPY", "GLD", "SLV", "IBIT"):
             base_px = self.session_open.get(tk, 21180.0)
             bars = []
             px = base_px
@@ -216,8 +217,8 @@ class HybridMarketState:
                     for b in bars[::5][-1440:]
                 ]
 
-        # Build initial chains for NDX, SPX, GLD, SLV, IBIT
-        for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+        # Build initial chains for all primary + secondary demo tickers
+        for tk in ("NDX", "QQQ", "SPX", "SPY", "GLD", "SLV", "IBIT"):
             self.chains[tk] = self._build_synthetic_chain(tk)
 
     def _build_synthetic_chain(self, ticker: str) -> dict[str, OptionRecord]:
@@ -225,7 +226,10 @@ class HybridMarketState:
         spot = self.spots.get(ticker, 21200.0)
         today = ny_today(datetime.now(timezone.utc))
         expiries = [today, today + timedelta(days=1), today + timedelta(days=7), today + timedelta(days=14)]
-        step = 50.0 if ticker == "NDX" else (25.0 if ticker == "SPX" else (2.0 if ticker == "GLD" else 0.5))
+        step = (
+            50.0 if ticker == "NDX"
+            else (25.0 if ticker == "SPX" else (2.0 if ticker == "GLD" else (1.0 if ticker in ("QQQ", "SPY") else 0.5)))
+        )
         center = round(spot / step) * step
         strikes = [center + i * step for i in range(-22, 23)]
         rng = np.random.default_rng(abs(hash(ticker)) % (2**31))
@@ -236,7 +240,7 @@ class HybridMarketState:
             T = max(dte / 365.0, 0.25 / 365.0)
             for k in strikes:
                 dist = abs(k - spot) / spot
-                iv_base = 0.19 if ticker in ("NDX", "SPX") else 0.24
+                iv_base = 0.19 if ticker in ("NDX", "QQQ", "SPX", "SPY") else 0.24
                 iv = iv_base + 0.35 * dist + (0.02 if k < spot else 0.0)
                 for is_call in (True, False):
                     cp = "C" if is_call else "P"
@@ -422,6 +426,23 @@ class HybridMarketState:
         with self._lock:
             px = float(chain.spot.price)
             if px > 0:
+                bars = self.candles_m1.get(tk)
+                if config.is_demo() and bars:
+                    prev_c = float(bars[-1]["c"])
+                    if prev_c > 0 and abs(px - prev_c) / prev_c > 0.015:
+                        ratio = px / prev_c
+                        for b in bars:
+                            b["o"] = round(b["o"] * ratio, 2)
+                            b["h"] = round(b["h"] * ratio, 2)
+                            b["l"] = round(b["l"] * ratio, 2)
+                            b["c"] = round(b["c"] * ratio, 2)
+                        if tk in self.session_open:
+                            self.session_open[tk] = round(self.session_open[tk] * ratio, 2)
+                        if tk in self.prev_close:
+                            self.prev_close[tk] = round(self.prev_close[tk] * ratio, 2)
+                        if tk in self.overnight_hi_lo:
+                            hi_o, lo_o = self.overnight_hi_lo[tk]
+                            self.overnight_hi_lo[tk] = (round(hi_o * ratio, 2), round(lo_o * ratio, 2))
                 self.spots[tk] = px
                 self._upsert_m1_tick(tk, px)
 
@@ -481,7 +502,7 @@ class HybridMarketState:
         now_utc = datetime.now(timezone.utc)
         bar_ts = int(now_utc.replace(second=0, microsecond=0).timestamp())
         with self._lock:
-            for tk in ("NDX", "SPX", "GLD", "SLV", "IBIT"):
+            for tk in ("NDX", "QQQ", "SPX", "SPY", "GLD", "SLV", "IBIT"):
                 bars = self.candles_m1.get(tk)
                 if not bars:
                     continue
@@ -497,7 +518,7 @@ class HybridMarketState:
                         "c": new_c,
                         "v": int(rng.integers(900, 2800)),
                     })
-                    if len(bars) > 1440:
+                    if len(bars) > 4500:
                         del bars[0]
                 else:
                     last_bar["c"] = new_c
@@ -543,7 +564,7 @@ class HybridMarketState:
                 "c": round(px, 2),
                 "v": int(vol) if (vol is not None and vol > 0) else 1,
             })
-            if len(bars) > 1440:
+            if len(bars) > 4500:
                 del bars[0]
 
     def apply_ws_equity_tick(
@@ -881,7 +902,11 @@ class SchwabStreamWorker:
         now_s = int(time.time())
         for tk_key, ysym in yh_candle_map.items():
             cur_bars = self.state.candles_m1.get(tk_key) or []
-            need_gap_fill = not cur_bars or (len(cur_bars) >= 2 and (cur_bars[-1]["time"] - cur_bars[-2]["time"]) > 600) or (now_s - cur_bars[-1]["time"] > 600)
+            need_gap_fill = (
+                len(cur_bars) < 30
+                or (len(cur_bars) >= 2 and (cur_bars[-1]["time"] - cur_bars[-2]["time"]) > 600)
+                or (now_s - cur_bars[-1]["time"] > 600)
+            )
             if need_gap_fill:
                 yh_tk = fetch_yahoo_history(ysym, interval="1m", range_str="1d")
                 if not yh_tk.get("bars"):
@@ -892,7 +917,7 @@ class SchwabStreamWorker:
                         merged_map = {b["time"]: b for b in self.state.candles_m1.get(tk_key, [])}
                         for b in bars_tk:
                             merged_map[b["time"]] = b
-                        merged = [merged_map[t] for t in sorted(merged_map)][-1440:]
+                        merged = [merged_map[t] for t in sorted(merged_map)][-4500:]
                         self.state.candles_m1[tk_key] = merged
                         if tk_key in self.state.spots and self.state.spots[tk_key] > 0:
                             self.state._upsert_m1_tick(tk_key, float(self.state.spots[tk_key]))
@@ -919,10 +944,10 @@ class SchwabStreamWorker:
                         self.state.equities_15m[sym] = (float(bars[-1]["c"]) / float(bars[-2]["c"])) - 1.0
 
     def ensure_ticker_hydrated(self, ticker: str) -> None:
-        """On-demand M1 candle + quote hydration when user switches to a ticker with empty candles."""
+        """On-demand M1 candle + quote hydration when user switches to a ticker with thin/empty candles."""
         tk = ticker.upper()
         with self.state._lock:
-            if self.state.candles_m1.get(tk):
+            if len(self.state.candles_m1.get(tk) or []) >= 30:
                 return
         ssym = {"$NDX": "$NDX", "NDX": "$NDX", "SPX": "$SPX"}.get(tk, tk)
         if schwab.connected():
@@ -958,16 +983,20 @@ class SchwabStreamWorker:
                             for c in candles
                         ]
                         with self.state._lock:
-                            self.state.candles_m1[tk] = bars
+                            merged_map = {b["time"]: b for b in self.state.candles_m1.get(tk, [])}
+                            for b in bars:
+                                merged_map[b["time"]] = b
+                            merged = [merged_map[t] for t in sorted(merged_map)][-4500:]
+                            self.state.candles_m1[tk] = merged
                             if tk in self.state.spots and self.state.spots[tk] > 0:
                                 self.state._upsert_m1_tick(tk, float(self.state.spots[tk]))
                             else:
-                                self.state.spots[tk] = bars[-1]["c"]
+                                self.state.spots[tk] = merged[-1]["c"]
                             self.state.overnight_hi_lo[tk] = (
-                                max(b["h"] for b in bars[-390:]),
-                                min(b["l"] for b in bars[-390:]),
+                                max(b["h"] for b in merged[-390:]),
+                                min(b["l"] for b in merged[-390:]),
                             )
-                        if bars and (int(time.time()) - bars[-1]["time"]) <= 600:
+                        if merged and (int(time.time()) - merged[-1]["time"]) <= 600 and len(merged) >= 30:
                             return
             except Exception:
                 pass
@@ -982,7 +1011,7 @@ class SchwabStreamWorker:
                 merged_map = {b["time"]: b for b in self.state.candles_m1.get(tk, [])}
                 for b in bars:
                     merged_map[b["time"]] = b
-                merged = [merged_map[t] for t in sorted(merged_map)][-1440:]
+                merged = [merged_map[t] for t in sorted(merged_map)][-4500:]
                 self.state.candles_m1[tk] = merged
                 if yh.get("price"):
                     self.state.spots.setdefault(tk, float(yh["price"]))
@@ -990,7 +1019,7 @@ class SchwabStreamWorker:
                     self.state.prev_close.setdefault(tk, float(yh["prev_close"]))
                 self.state.overnight_hi_lo.setdefault(
                     tk,
-                    (max(b["h"] for b in bars[-390:]), min(b["l"] for b in bars[-390:])),
+                    (max(b["h"] for b in merged[-390:]), min(b["l"] for b in merged[-390:])),
                 )
 
     def _run_loop(self) -> None:
