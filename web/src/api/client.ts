@@ -106,8 +106,8 @@ export const api = {
     http<SparklineSeries>(`/api/dashboard/sparklines?${q({ window })}`),
   dashboardFolego: (ticker: string) =>
     http<FolegoResponse>(`/api/dashboard/folego?${q({ ticker })}`),
-  dashboardWhatIf: (ticker: string) =>
-    http<WhatIfResponse>(`/api/dashboard/whatif?${q({ ticker })}`),
+  dashboardWhatIf: (ticker: string, positions: "oi" | "oi_vol" = "oi") =>
+    http<WhatIfResponse>(`/api/dashboard/whatif?${q({ ticker, positions })}`),
   dashboardExportTv: (ticker: string, unit = "NQ") =>
     http<{ ticker: string; unit: string; export_string: string }>(`/api/dashboard/export-tv?${q({ ticker, unit })}`),
   dashboardFreeze: (ticker: string, unit = "NDX") =>

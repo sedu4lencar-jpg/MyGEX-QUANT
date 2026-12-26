@@ -500,6 +500,8 @@ def compute_whatif_matrix(
     r: float = 0.0418,
     q: float = 0.0,
     multiplier: float = 100.0,
+    volume: np.ndarray | None = None,
+    alpha_vol: float = 0.0,
     spot_shocks: Sequence[float] = (-0.02, -0.01, 0.0, 0.01, 0.02),
     iv_shocks: Sequence[float] = (-0.02, 0.0, 0.02),
 ) -> dict:
@@ -510,6 +512,7 @@ def compute_whatif_matrix(
     T_arr = np.asarray(T, dtype=float)
     sig_arr = np.asarray(sigma, dtype=float)
     oi_arr = np.asarray(oi, dtype=float)
+    vol_arr = np.asarray(volume, dtype=float) if volume is not None else None
     call_mask = np.asarray(is_call, dtype=bool)
 
     rows = []
@@ -521,6 +524,7 @@ def compute_whatif_matrix(
             exp_tbl = compute_exposures(
                 s_prime, K_arr, T_arr, sig_prime, oi_arr, call_mask,
                 r=r, q=q, multiplier=multiplier,
+                volume=vol_arr, alpha_vol=alpha_vol,
             )
             cols.append({
                 "spot_shock_pct": round(ds * 100.0, 2),

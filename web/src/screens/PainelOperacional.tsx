@@ -538,6 +538,7 @@ export default function PainelOperacional({
             unit={u}
             unitOptions={unitOptions}
             onSelectUnit={(next) => setPanelUnit("beyond_gex", next)}
+            positions={positions}
           />
         );
       }
@@ -638,6 +639,30 @@ export default function PainelOperacional({
             >
               OI
             </button>
+            {panelStates?.beyond_gex?.data_quality && (() => {
+              const dq = panelStates.beyond_gex.data_quality;
+              const ok = dq.status === "ok";
+              return (
+                <span
+                  className="op-pill"
+                  style={{
+                    cursor: "default",
+                    marginLeft: 4,
+                    borderColor: ok ? "rgba(0, 212, 166, 0.35)" : "rgba(245, 185, 66, 0.45)",
+                    color: ok ? "var(--op-green, #00d4a6)" : "var(--op-amber, #f5b942)",
+                  }}
+                  title={
+                    dq.warnings.length
+                      ? dq.warnings.join(" · ")
+                      : `Cadeia válida: ${dq.valid_contracts}/${dq.total_contracts}`
+                  }
+                >
+                  {ok
+                    ? `Confiável · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`
+                    : `Atenção (${dq.warnings.length}) · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`}
+                </span>
+              );
+            })()}
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span className="op-muted" style={{ fontSize: 11 }}>Visão:</span>

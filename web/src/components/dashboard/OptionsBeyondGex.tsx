@@ -7,6 +7,7 @@ interface Props {
   unit?: string;
   unitOptions?: string[];
   onSelectUnit?: (u: string) => void;
+  positions?: "oi" | "oi_vol";
 }
 
 const fmtUsd = (v: number) => {
@@ -24,13 +25,13 @@ const fmtPrem = (v: number) => {
   return `$${v.toFixed(0)}`;
 };
 
-export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUnit }: Props) {
+export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUnit, positions = "oi" }: Props) {
   const [whatIf, setWhatIf] = useState<WhatIfResponse | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void api
-      .dashboardWhatIf(state.ticker)
+      .dashboardWhatIf(state.ticker, positions)
       .then((res) => {
         if (!cancelled) setWhatIf(res);
       })
@@ -38,7 +39,7 @@ export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUni
     return () => {
       cancelled = true;
     };
-  }, [state.ticker, state.kpis.net_gex]);
+  }, [state.ticker, state.kpis.net_gex, positions]);
 
   const bg = state.beyond_gex;
   if (!bg) return null;

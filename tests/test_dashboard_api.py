@@ -81,3 +81,108 @@ def test_aggregate_candles_aligns_by_time_bucket():
     assert len(agg) == 2
     assert agg[0]["o"] == 100.0 and agg[0]["c"] == 102.0
     assert agg[1]["o"] == 110.0 and agg[1]["c"] == 111.0
+
+
+def test_dashboard_state_data_quality_and_nullable_vix(monkeypatch):
+    from fastapi.testclient import TestClient
+    from gexlab import config
+    from gexlab.api import app
+    from gexlab.sources.schwab_stream import WORKER
+
+    monkeypatch.setenv("GEXLAB_DEMO", "1")
+    with WORKER.state._lock:
+        WORKER.state._init_demo_universe()
+    client = TestClient(app, base_url="http://127.0.0.1:8240")
+
+    r = client.get("/api/dashboard/state?ticker=QQQ&unit=QQQ&positions=oi_vol")
+    assert r.status_code == 200
+    body = r.json()
+    dq = body["data_quality"]
+    assert dq["status"] == "ok"
+    assert dq["total_contracts"] > 0
+    assert 0 < dq["valid_contracts"] <= dq["total_contracts"]
+    assert dq["valid_pct"] == round((dq["valid_contracts"] / dq["total_contracts"]) * 100.0, 1)
+    assert dq["warnings"] == []
+    assert body["kpis"]["vix_last"] is not None
+
+    with WORKER.state._lock:
+        saved_vix = list(WORKER.state.macro_history.get("VIX", []))
+        WORKER.state.macro_history["VIX"] = []
+    try:
+        r2 = client.get("/api/dashboard/state?ticker=QQQ&unit=QQQ&positions=oi")
+        assert r2.status_code == 200
+        b2 = r2.json()
+        assert b2["kpis"]["vix_last"] is None
+        assert b2["data_quality"]["status"] == "degraded"
+        assert "VIX indisponível" in b2["data_quality"]["warnings"]
+    finally:
+        with WORKER.state._lock:
+            WORKER.state.macro_history["VIX"] = saved_vix
+
+
+def test_dashboard_whatif_coherence_positions_and_valid_filter(monkeypatch):
+    from datetime import datetime, timezone
+    import numpy as np
+    from fastapi.testclient import TestClient
+    from gexlab import config, service
+    from gexlab.api import app
+    from gexlab.core.greeks import compute_exposures
+    from gexlab.engine.calendar import time_to_expiry
+    from gexlab.sources.schwab_stream import WORKER
+
+    monkeypatch.setenv("GEXLAB_DEMO", "1")
+    with WORKER.state._lock:
+        WORKER.state._init_demo_universe()
+        recs = [
+            rec
+            for rec in WORKER.state.chains["QQQ"].values()
+            if getattr(rec, "valid", True) and rec.iv > 0 and rec.dte <= 14
+        ]
+        spot = float(WORKER.state.spots["QQQ"])
+        assert any(rec.volume > 0 for rec in recs)
+
+    client = TestClient(app, base_url="http://127.0.0.1:8240")
+
+    r_oi = client.get("/api/dashboard/whatif?ticker=QQQ&positions=oi")
+    r_ov = client.get("/api/dashboard/whatif?ticker=QQQ&positions=oi_vol")
+    assert r_oi.status_code == 200 and r_ov.status_code == 200
+    d_oi = r_oi.json()
+    d_ov = r_ov.json()
+
+    assert d_oi["positions"] == "oi"
+    assert d_ov["positions"] == "oi_vol"
+    si = d_oi["spot_shocks_pct"].index(0.0)
+    ii = d_oi["iv_shocks_pts"].index(0.0)
+    gex_oi_center = d_oi["matrix"][si][ii]["net_gex"]
+    gex_ov_center = d_ov["matrix"][si][ii]["net_gex"]
+    assert gex_oi_center != gex_ov_center
+
+    now_utc = datetime.now(timezone.utc)
+    cal = service.get_calendar(now_utc)
+    K = np.array([rec.strike for rec in recs], dtype=float)
+    T = np.array(
+        [
+            t if (t := time_to_expiry(now_utc, rec.expiry, rec.settlement, cal)) > 0 else max(rec.dte / 365.0, 0.25 / 365.0)
+            for rec in recs
+        ],
+        dtype=float,
+    )
+    sig = np.array([rec.iv for rec in recs], dtype=float)
+    oi = np.array([rec.oi for rec in recs], dtype=float)
+    vol = np.array([rec.volume for rec in recs], dtype=float)
+    ic = np.array([rec.is_call for rec in recs], dtype=bool)
+
+    exp_oi = compute_exposures(spot, K, T, sig, oi, ic, r=0.0, q=0.0, volume=vol, alpha_vol=0.0)
+    exp_ov = compute_exposures(spot, K, T, sig, oi, ic, r=0.0, q=0.0, volume=vol, alpha_vol=0.5)
+    assert abs(gex_oi_center - exp_oi.total_net_gex) / max(abs(exp_oi.total_net_gex), 1.0) < 1e-4
+    assert abs(gex_ov_center - exp_ov.total_net_gex) / max(abs(exp_ov.total_net_gex), 1.0) < 1e-4
+
+    # Marking a contract with large OI invalid must exclude it from What-If
+    top_rec = max(recs, key=lambda rec: rec.oi)
+    top_rec.valid = False
+    try:
+        r_oi_after = client.get("/api/dashboard/whatif?ticker=QQQ&positions=oi").json()
+        assert r_oi_after["matrix"][si][ii]["net_gex"] != gex_oi_center
+    finally:
+        top_rec.valid = True
+

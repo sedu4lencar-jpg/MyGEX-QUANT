@@ -115,9 +115,9 @@ export function convertDashboardState(state: DashboardState, targetUnit: string)
       : state.iv_band,
     sessions: state.sessions?.map((s) => ({
       ...s,
-      high: px(s.high) ?? s.high,
-      low: px(s.low) ?? s.low,
-      range: dp(s.range) ?? s.range,
+      high: s.high > 0 ? (px(s.high) ?? s.high) : s.high,
+      low: s.low > 0 ? (px(s.low) ?? s.low) : s.low,
+      range: s.range > 0 ? (dp(s.range) ?? s.range) : s.range,
     })),
     gex_by_expiry_matrix: state.gex_by_expiry_matrix
       ? {

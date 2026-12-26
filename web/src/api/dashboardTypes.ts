@@ -14,6 +14,15 @@ export interface DashboardState {
     error: string | null;
     spot_sources?: Record<string, string>;
   };
+  data_quality?: {
+    status: "ok" | "degraded";
+    valid_contracts: number;
+    total_contracts: number;
+    valid_pct: number;
+    chain_age_s: number | null;
+    macro_age_s: number | null;
+    warnings: string[];
+  };
   kpis: {
     spot: number;
     vwap: number;
@@ -49,7 +58,7 @@ export interface DashboardState {
     tech_leadership_pp: number;
     ndx_pct?: number;
     spx_pct?: number;
-    vix_last?: number;
+    vix_last?: number | null;
   };
   levels: {
     cw_14d: number | null;

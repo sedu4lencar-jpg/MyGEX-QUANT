@@ -166,8 +166,8 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           p.p.
         </div>
         <div className="op-kpi-sub">
-          {kpis.ndx_pct != null && kpis.spx_pct != null && kpis.vix_last != null
-            ? `NDX ${kpis.ndx_pct >= 0 ? "+" : ""}${kpis.ndx_pct.toFixed(2)}% · SPX ${kpis.spx_pct >= 0 ? "+" : ""}${kpis.spx_pct.toFixed(2)}% · VIX ${kpis.vix_last.toFixed(2)}`
+          {kpis.ndx_pct != null && kpis.spx_pct != null
+            ? `NDX ${kpis.ndx_pct >= 0 ? "+" : ""}${kpis.ndx_pct.toFixed(2)}% · SPX ${kpis.spx_pct >= 0 ? "+" : ""}${kpis.spx_pct.toFixed(2)}% · VIX ${kpis.vix_last != null ? kpis.vix_last.toFixed(2) : "—"}`
             : leadDesc}
         </div>
       </div>

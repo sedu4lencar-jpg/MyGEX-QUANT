@@ -225,6 +225,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     alpha_vol = 0.5 if positions == "oi_vol" else 0.0
 
     # Keep only valid option contracts (matches LiveMap gex.finalize validity)
+    total_contracts_raw = len(recs)
     valid_recs = [r for r in recs if getattr(r, "valid", True) and r.iv > 0]
     recs = valid_recs
 
@@ -290,10 +291,22 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     flip = locked_lv["gamma_flip"]
     mp0 = compute_max_pain(K0, oi0, ic0)
 
-    # ATM straddle & IV
+    # ATM straddle & IV (prefer 0DTE, fall back to nearest valid contract in <=14DTE)
     atm_rec_c = min([r for r in recs_0 if r.is_call], key=lambda r: abs(r.strike - spot), default=None)
     atm_rec_p = min([r for r in recs_0 if not r.is_call], key=lambda r: abs(r.strike - spot), default=None)
-    iv_atm = 0.5 * ((atm_rec_c.iv if atm_rec_c else 0.20) + (atm_rec_p.iv if atm_rec_p else 0.20))
+    if atm_rec_c is None:
+        atm_rec_c = min([r for r in recs_14 if r.is_call], key=lambda r: (r.dte, abs(r.strike - spot)), default=None)
+    if atm_rec_p is None:
+        atm_rec_p = min([r for r in recs_14 if not r.is_call], key=lambda r: (r.dte, abs(r.strike - spot)), default=None)
+    iv_atm_missing = (atm_rec_c is None and atm_rec_p is None)
+    if atm_rec_c is not None and atm_rec_p is not None:
+        iv_atm = 0.5 * (atm_rec_c.iv + atm_rec_p.iv)
+    elif atm_rec_c is not None:
+        iv_atm = atm_rec_c.iv
+    elif atm_rec_p is not None:
+        iv_atm = atm_rec_p.iv
+    else:
+        iv_atm = 0.0
     c_mid = _opt_mid(atm_rec_c, spot)
     p_mid = _opt_mid(atm_rec_p, spot)
 
@@ -774,6 +787,59 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             if sec_cfg["etf"] == tk:
                 unit_transforms[sec_name] = {"scale": float(sec_cfg["ratio"]), "offset": 0.0, "tick_step": 0.01}
 
+    vix_pts = macro_hist.get("VIX") or []
+    vix_last = round(float(vix_pts[-1]["value"]), 2) if (vix_pts and vix_pts[-1].get("value") is not None) else None
+
+    valid_pct = round((len(recs) / total_contracts_raw) * 100.0, 1) if total_contracts_raw > 0 else 0.0
+    chain_age_s: int | None = None
+    macro_age_s: int | None = None
+    dq_warnings: list[str] = []
+    if not config.is_demo():
+        ts_cands = [t for t in (stream_status.get("last_ws_msg_ts"), stream_status.get("last_rest_poll_ts")) if t]
+        if ts_cands:
+            try:
+                newest_ts = max(datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp() for t in ts_cands)
+                chain_age_s = max(0, int(now_utc.timestamp() - newest_ts))
+            except Exception:
+                chain_age_s = None
+        macro_ages = []
+        for mk in ("DXY", "US10", "VIX"):
+            pts_m = macro_hist.get(mk) or []
+            if pts_m and pts_m[-1].get("ts"):
+                try:
+                    tm = datetime.fromisoformat(str(pts_m[-1]["ts"]).replace("Z", "+00:00")).timestamp()
+                    macro_ages.append(max(0, int(now_utc.timestamp() - tm)))
+                except Exception:
+                    pass
+        if macro_ages:
+            macro_age_s = max(macro_ages)
+        if total_contracts_raw == 0 or len(recs) == 0:
+            dq_warnings.append("Sem contratos válidos na cadeia")
+        elif valid_pct < 80.0:
+            dq_warnings.append(f"Cadeia parcial ({valid_pct:.0f}% válidos)")
+        if chain_age_s is not None and chain_age_s > 180 and cal.market_open(now_utc):
+            dq_warnings.append(f"Feed de opções há {chain_age_s}s")
+        if not eq_15m_real:
+            dq_warnings.append("15m das ações aquecendo")
+        if spot_sources.get("NQ") == "parity_est" and u in ("MNQ", "NQ"):
+            dq_warnings.append("NQ estimado por paridade")
+        if spot_sources.get("ES") == "parity_est" and u in ("MES", "ES"):
+            dq_warnings.append("ES estimado por paridade")
+    if vix_last is None:
+        dq_warnings.append("VIX indisponível")
+    if iv_atm_missing:
+        dq_warnings.append("IV ATM indisponível")
+
+    data_quality = {
+        "status": "degraded" if dq_warnings else "ok",
+        "valid_contracts": len(recs),
+        "total_contracts": total_contracts_raw,
+        "valid_pct": valid_pct,
+        "chain_age_s": chain_age_s,
+        "macro_age_s": macro_age_s,
+        "warnings": dq_warnings,
+    }
+
     return {
         "timestamp": now_utc.isoformat(),
         "ticker": tk,
@@ -781,6 +847,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "basis": basis,
         "unit_transforms": unit_transforms,
         "stream": stream_status,
+        "data_quality": data_quality,
         "kpis": {
             "spot": display_spot,
             "vwap": vwap,
@@ -801,7 +868,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "tech_leadership_pp": tech_lead,
             "ndx_pct": round(ndx_ret * 100.0, 2),
             "spx_pct": round(spx_ret * 100.0, 2),
-            "vix_last": round(float((macro_hist.get("VIX") or [{}])[-1].get("value", 16.0)), 2),
+            "vix_last": vix_last,
         },
         "levels": {
             "cw_14d": cw14_d,
@@ -967,19 +1034,59 @@ def dashboard_folego(ticker: str = Query("NDX")):
 
 
 @router.get("/api/dashboard/whatif")
-def dashboard_whatif(ticker: str = Query("NDX")):
+def dashboard_whatif(
+    ticker: str = Query("NDX"),
+    positions: str = Query("oi", pattern="^(oi|oi_vol)$"),
+):
+    from gexlab import service
+    from gexlab.engine.calendar import time_to_expiry
+
     st = WORKER.state
     tk = ticker.upper()
+    alpha_vol = 0.5 if positions == "oi_vol" else 0.0
     with st._lock:
         chain_map = st.chains.get(tk) or st.chains.get("NDX") or {}
-        recs = [r for r in chain_map.values() if r.dte <= 14]
-        spot = float(st.spots.get(tk, 21240.0))
+        valid_recs = [
+            r
+            for r in chain_map.values()
+            if getattr(r, "valid", True) and r.iv > 0
+        ]
+        recs = [r for r in valid_recs if r.dte <= 14]
+        if not recs:
+            recs = valid_recs
+        spot = float(st.spots.get(tk, 21240.0 if tk == "NDX" else (5980.0 if tk == "SPX" else 518.0)))
+
+    now_utc = datetime.now(timezone.utc)
+    cal = service.get_calendar(now_utc)
     K = np.array([r.strike for r in recs], dtype=float)
-    T = np.array([max(r.dte / 365.0, 0.25 / 365.0) for r in recs], dtype=float)
+    ts = []
+    for r in recs:
+        t_yr = time_to_expiry(now_utc, r.expiry, getattr(r, "settlement", "PM") or "PM", cal)
+        if t_yr <= 0:
+            t_yr = max(r.dte / 365.0, 0.25 / 365.0)
+        ts.append(t_yr)
+    T = np.array(ts, dtype=float)
     sig = np.array([r.iv for r in recs], dtype=float)
     oi = np.array([r.oi for r in recs], dtype=float)
+    vol = np.array([r.volume for r in recs], dtype=float)
     ic = np.array([r.is_call for r in recs], dtype=bool)
-    return {"ticker": tk, "spot": spot, **compute_whatif_matrix(spot, K, T, sig, oi, ic)}
+    return {
+        "ticker": tk,
+        "spot": spot,
+        "positions": positions,
+        **compute_whatif_matrix(
+            spot,
+            K,
+            T,
+            sig,
+            oi,
+            ic,
+            r=0.0,
+            q=0.0,
+            volume=vol,
+            alpha_vol=alpha_vol,
+        ),
+    }
 
 
 @router.get("/api/dashboard/export-tv")
