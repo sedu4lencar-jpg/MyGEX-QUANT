@@ -52,7 +52,7 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
       { key: "cw0", label: "Call wall 0DTE", price: levels.cw_0dte, color: "#4ade80" },
       { key: "gp", label: "G+", price: levels.g_plus, color: "#38bdf8" },
       { key: "mp", label: "Max pain 0DTE", price: levels.max_pain, color: "#c084fc" },
-      { key: "flip", label: "Flip pub.", price: levels.gamma_flip, color: "#f59e0b" },
+      { key: "flip", label: "Gamma flip", price: levels.gamma_flip, color: "#f59e0b" },
       { key: "pw0", label: "Put wall 0DTE", price: levels.pw_0dte, color: "#f87171" },
       { key: "pw14", label: "Put wall 14d", price: levels.pw_14d, color: "#ef4444" },
       { key: "gm", label: "G-", price: levels.g_minus, color: "#fb923c" },

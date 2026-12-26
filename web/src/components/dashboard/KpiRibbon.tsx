@@ -68,6 +68,12 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
             {kpis.spot >= kpis.vwap ? "+" : ""}
             {fmtNum(kpis.spot - kpis.vwap, decimals)} pts
           </span>
+          {(unit === "MNQ" || unit === "NQ") && state.stream.spot_sources?.NQ && (
+            <> · NQ: {state.stream.spot_sources.NQ}</>
+          )}
+          {(unit === "MES" || unit === "ES") && state.stream.spot_sources?.ES && (
+            <> · ES: {state.stream.spot_sources.ES}</>
+          )}
         </div>
       </div>
 

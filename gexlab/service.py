@@ -77,9 +77,23 @@ def get_calendar(now: datetime | None = None) -> TradingCalendar:
     except SourceError as e:
         err = str(e)
         cal = load_calendar_cache(d)
-        if cal is None:
+        if cal is not None:
+            ttl = config.CALENDAR_RETRY_S
+        elif schwab.connected():
+            try:
+                cal = schwab.fetch_calendar(d)
+                try:
+                    save_calendar_cache(cal)
+                except OSError:
+                    pass
+                ttl, err = config.CALENDAR_CACHE_S, None
+            except SourceError as se:
+                err = f"{err}; schwab: {se}"
+                cal = TradingCalendar.weekdays(d - timedelta(days=120), d + timedelta(days=30))
+                ttl = config.CALENDAR_RETRY_S
+        else:
             cal = TradingCalendar.weekdays(d - timedelta(days=120), d + timedelta(days=30))
-        ttl = config.CALENDAR_RETRY_S
+            ttl = config.CALENDAR_RETRY_S
     _CAL.update(cal=cal, at=_time.time(), ttl=ttl, error=err)
     return cal
 

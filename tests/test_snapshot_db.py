@@ -53,3 +53,14 @@ def test_history_db_roundtrip(tmp_path):
     ev = db.get_macro_events("CPI")
     assert len(ev) == 1
     assert ev[0]["actual"] == 2.6
+
+    db.save_published_snapshot("2026-12-24", "qqq", "OFICIAL (11:25)", {"cw_0dte": 615.0, "frozen_label": "OFICIAL (11:25)"})
+    loaded = db.load_published_snapshot("2026-12-24", "QQQ")
+    assert loaded is not None and loaded["cw_0dte"] == 615.0
+
+    db.upsert_iv_point("QQQ", "2026-12-23", 18.4, source="yahoo_vol_idx")
+    db.upsert_iv_point("QQQ", "2026-12-24 11:30", 17.9, source="schwab_30d_interp")
+    iv_hist = db.get_iv_history("QQQ", limit=10)
+    assert len(iv_hist) == 2
+    assert iv_hist[0]["iv_30d_pct"] == 18.4
+    assert iv_hist[1]["iv_30d_pct"] == 17.9

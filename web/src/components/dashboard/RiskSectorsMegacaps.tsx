@@ -96,7 +96,13 @@ export default function RiskSectorsMegacaps({ state }: Props) {
         {/* Col 2: Setores do Nasdaq (interactive chart + table) */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "auto", minWidth: 0 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", fontSize: 10.5, fontWeight: 700, marginBottom: 4, gap: 6 }}>
-            <span>Setores do Nasdaq <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· índices sintéticos — ações ponderadas por valor de mercado · % desde o fechamento</span></span>
+            <span>
+              Setores do Nasdaq{" "}
+              <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>
+                · pesos fixos (~76% NDX) · % desde o fechamento
+                {state.breadth.equities_15m_real === false ? " · 15m aquecendo" : ""}
+              </span>
+            </span>
             <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", whiteSpace: "nowrap" }}>
               {activeSector ? `${activeSector.sector}: ${activeSector.day_pct >= 0 ? "+" : ""}${activeSector.day_pct.toFixed(2)}%` : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
             </span>
@@ -105,8 +111,40 @@ export default function RiskSectorsMegacaps({ state }: Props) {
             {(() => {
               const w = 155;
               const h = 98;
-              const maxAbs = Math.max(0.25, ...sectors.map((s) => Math.abs(s.day_pct))) * yScaleFactor;
+              const series = state.breadth.sector_series ?? [];
+              const allVals = series.length >= 2
+                ? series.flatMap((pt) => sectors.map((s) => pt.sectors[s.sector] ?? s.day_pct))
+                : sectors.map((s) => s.day_pct);
+              const maxAbs = Math.max(0.25, ...allVals.map((v) => Math.abs(v))) * yScaleFactor;
               const yOf = (v: number) => Math.max(6, Math.min(h - 6, h / 2 - (v / maxAbs) * (h / 2 - 10)));
+              if (series.length < 2) {
+                const rowH = Math.max(12, Math.floor((h - 14) / Math.max(sectors.length, 1)));
+                return (
+                  <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 98, cursor: "crosshair" }}>
+                    <line x1={w / 2} y1="4" x2={w / 2} y2={h - 4} stroke="#233044" strokeDasharray="3,3" />
+                    <text x="4" y={h - 2} fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">-{maxAbs.toFixed(1)}%</text>
+                    <text x={w / 2} y={h - 2} textAnchor="middle" fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">0%</text>
+                    <text x={w - 4} y={h - 2} textAnchor="end" fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">+{maxAbs.toFixed(1)}%</text>
+                    {sectors.map((s, idx) => {
+                      const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
+                      const dimmed = focusSector && focusSector !== s.sector;
+                      const cy = 8 + idx * rowH;
+                      const bw = Math.min(w * 0.44, (Math.abs(s.day_pct) / maxAbs) * (w * 0.44));
+                      const bx = s.day_pct >= 0 ? w / 2 : w / 2 - bw;
+                      return (
+                        <g
+                          key={s.sector}
+                          style={{ opacity: dimmed ? 0.25 : 1, cursor: "pointer" }}
+                          onMouseEnter={() => setFocusSector(s.sector)}
+                          onMouseLeave={() => setFocusSector(null)}
+                        >
+                          <rect x={bx} y={cy} width={Math.max(2, bw)} height={Math.max(6, rowH - 5)} rx="2" fill={col} />
+                        </g>
+                      );
+                    })}
+                  </svg>
+                );
+              }
               return (
                 <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 98, cursor: "crosshair" }}>
                   <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="#233044" strokeDasharray="3,3" />
@@ -116,14 +154,13 @@ export default function RiskSectorsMegacaps({ state }: Props) {
                   {sectors.map((s) => {
                     const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
                     const dimmed = focusSector && focusSector !== s.sector;
-                    const mid = (s.day_pct - s.m15_pct) * 0.65;
-                    const pre = (s.day_pct - s.m15_pct);
-                    const pts = [
-                      `0,${yOf(0).toFixed(1)}`,
-                      `${(w * 0.35).toFixed(1)},${yOf(mid).toFixed(1)}`,
-                      `${(w * 0.7).toFixed(1)},${yOf(pre).toFixed(1)}`,
-                      `${w - 6},${yOf(s.day_pct).toFixed(1)}`,
-                    ].join(" ");
+                    const pts = series
+                      .map((pt, idx) => {
+                        const x = (idx / Math.max(series.length - 1, 1)) * (w - 8) + 2;
+                        const val = pt.sectors[s.sector] ?? s.day_pct;
+                        return `${x.toFixed(1)},${yOf(val).toFixed(1)}`;
+                      })
+                      .join(" ");
                     return (
                       <g
                         key={s.sector}

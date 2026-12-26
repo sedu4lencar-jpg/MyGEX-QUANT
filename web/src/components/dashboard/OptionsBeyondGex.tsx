@@ -1,4 +1,6 @@
-import type { DashboardState } from "../../api/dashboardTypes";
+import { useEffect, useState } from "react";
+import { api } from "../../api/client";
+import type { DashboardState, WhatIfResponse } from "../../api/dashboardTypes";
 
 interface Props {
   state: DashboardState;
@@ -23,6 +25,21 @@ const fmtPrem = (v: number) => {
 };
 
 export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUnit }: Props) {
+  const [whatIf, setWhatIf] = useState<WhatIfResponse | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .dashboardWhatIf(state.ticker)
+      .then((res) => {
+        if (!cancelled) setWhatIf(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [state.ticker, state.kpis.net_gex]);
+
   const bg = state.beyond_gex;
   if (!bg) return null;
 
@@ -208,6 +225,43 @@ export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUni
           </div>
         </div>
       </div>
+
+      {whatIf && whatIf.matrix.length > 0 && (
+        <div className="op-card">
+          <div className="op-card-header">
+            <span className="op-drag-handle">
+              <span className="op-drag-dots">⋮⋮</span> Matriz What-If Net GEX ({state.ticker} · ≤14 DTE)
+            </span>
+            <span className="op-muted" style={{ fontSize: 9.5 }}>choque Spot % × ΔIV pts</span>
+          </div>
+          <div style={{ overflowX: "auto" }}>
+            <table className="op-table">
+              <thead>
+                <tr>
+                  <th>Spot \ ΔIV</th>
+                  {whatIf.iv_shocks_pts.map((ivS) => (
+                    <th key={ivS}>{ivS >= 0 ? `+${ivS}` : ivS} pts</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {whatIf.matrix.map((row, ri) => (
+                  <tr key={ri}>
+                    <td style={{ fontWeight: 700 }}>
+                      {whatIf.spot_shocks_pct[ri] >= 0 ? `+${whatIf.spot_shocks_pct[ri]}%` : `${whatIf.spot_shocks_pct[ri]}%`}
+                    </td>
+                    {row.map((cell, ci) => (
+                      <td key={ci} className={cell.net_gex >= 0 ? "op-pos" : "op-neg"}>
+                        {fmtUsd(cell.net_gex)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

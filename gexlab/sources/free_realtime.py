@@ -9,7 +9,7 @@ Used for:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
@@ -141,3 +141,79 @@ def fetch_free_macro_snapshot() -> dict[str, dict]:
             out[key] = {"price": px, "source": f"yahoo_free({ysym})", "ts": now_iso}
 
     return out
+
+
+def fetch_yahoo_daily_bars(symbol: str, start, end) -> list[dict]:
+    """Fetch free daily OHLCV bars from Yahoo Finance v8 formatted like Alpaca bars ({t, o, h, l, c, v, vw})."""
+    ysym = {"SPX": "^GSPC", "NDX": "^NDX"}.get(symbol.upper(), symbol.upper())
+    days = max(int((end - start).days) + 14, 45)
+    range_str = "6mo" if days > 90 else ("3mo" if days > 30 else "1mo")
+    hist = fetch_yahoo_history(ysym, interval="1d", range_str=range_str)
+    bars = hist.get("bars") or []
+    out: list[dict] = []
+    for b in bars:
+        ts_dt = datetime.fromtimestamp(int(b["time"]), tz=timezone.utc)
+        d = ts_dt.date()
+        if d < start - timedelta(days=7) or d > end:
+            continue
+        o, h, lo, c, v = float(b["o"]), float(b["h"]), float(b["l"]), float(b["c"]), float(b.get("v") or 0)
+        if min(o, h, lo, c) <= 0:
+            continue
+        out.append({
+            "t": ts_dt.isoformat().replace("+00:00", "Z"),
+            "o": o,
+            "h": h,
+            "l": lo,
+            "c": c,
+            "v": v,
+            "vw": (o + h + lo + c) / 4.0,
+        })
+    return out
+
+
+IV_INDEX_YAHOO = {
+    "NDX": "^VXN",
+    "QQQ": "^VXN",
+    "SPX": "^VIX",
+    "SPY": "^VIX",
+    "GLD": "^GVZ",
+}
+
+
+def fetch_yahoo_30d_iv_history(ticker: str) -> list[dict]:
+    """Fetch real 30-day implied volatility index history (^VXN for NDX/QQQ, ^VIX for SPX/SPY, ^GVZ for GLD)."""
+    ysym = IV_INDEX_YAHOO.get(ticker.upper())
+    if not ysym:
+        return []
+    hist = fetch_yahoo_history(ysym, interval="1d", range_str="1mo")
+    bars = hist.get("bars") or []
+    out: list[dict] = []
+    for b in bars[-30:]:
+        d_str = datetime.fromtimestamp(int(b["time"]), tz=timezone.utc).date().isoformat()
+        val = round(float(b["c"]), 2)
+        if 1.0 <= val <= 300.0:
+            out.append({"ts": d_str, "iv_30d_pct": val})
+    return out
+
+
+def fetch_yahoo_equity_15m(symbols: list[str]) -> dict[str, tuple[float | None, float | None]]:
+    """Concurrently fetch real (day_return, m15_return) from Yahoo 15m/2d bars for a list of equities."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def _one(sym: str) -> tuple[str, float | None, float | None]:
+        yh = fetch_yahoo_history(sym, interval="15m", range_str="2d")
+        bars = yh.get("bars") or []
+        prev_c = yh.get("prev_close")
+        px = yh.get("price") or (bars[-1]["c"] if bars else None)
+        day_r = (float(px) / float(prev_c) - 1.0) if (px and prev_c and prev_c > 0) else None
+        m15_r = (float(bars[-1]["c"]) / float(bars[-2]["c"]) - 1.0) if len(bars) >= 2 and bars[-2]["c"] > 0 else None
+        return sym, day_r, m15_r
+
+    out: dict[str, tuple[float | None, float | None]] = {}
+    if not symbols:
+        return out
+    with ThreadPoolExecutor(max_workers=min(8, len(symbols))) as pool:
+        for sym, dr, mr in pool.map(_one, symbols):
+            out[sym] = (dr, mr)
+    return out
+

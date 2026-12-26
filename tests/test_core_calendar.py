@@ -55,3 +55,19 @@ def test_calendar_sessions_and_prev():
     assert cal.latest_session_on_or_before(date(2026, 10, 18)) == date(2026, 10, 16)
     assert cal.market_open(datetime(2026, 10, 16, 15, 0, tzinfo=UTC))
     assert not cal.market_open(datetime(2026, 10, 16, 21, 0, tzinfo=UTC))
+
+
+def test_schwab_calendar_json_roundtrip():
+    from gexlab.engine.calendar import Session
+    from datetime import time
+    cal = TradingCalendar(
+        sessions={date(2026, 12, 24): Session(date(2026, 12, 24), time(9, 30), time(13, 0))},
+        source="schwab",
+        covered=(date(2026, 12, 1), date(2026, 12, 31)),
+        fetched_at="2026-12-24T12:00:00Z",
+    )
+    assert cal.exchange is True
+    rebuilt = TradingCalendar.from_json(cal.to_json())
+    assert rebuilt.source == "schwab_cache"
+    assert rebuilt.exchange is True
+    assert rebuilt.close_time(date(2026, 12, 24)) == time(13, 0)

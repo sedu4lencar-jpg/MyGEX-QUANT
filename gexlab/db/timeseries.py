@@ -65,7 +65,88 @@ class HistoryDB:
                 )
                 """
             )
+            con.execute(
+                """
+                CREATE TABLE IF NOT EXISTS published_snapshots (
+                    session_date TEXT NOT NULL,
+                    ticker TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (session_date, ticker)
+                )
+                """
+            )
+            con.execute(
+                """
+                CREATE TABLE IF NOT EXISTS iv_history_30d (
+                    ticker TEXT NOT NULL,
+                    ts TEXT NOT NULL,
+                    iv_30d_pct REAL NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'schwab',
+                    PRIMARY KEY (ticker, ts)
+                )
+                """
+            )
             con.commit()
+
+    def save_published_snapshot(self, session_date: str, ticker: str, label: str, payload: dict) -> None:
+        import json
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self._lock, self._connect() as con:
+            con.execute(
+                """
+                INSERT INTO published_snapshots (session_date, ticker, label, payload_json, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(session_date, ticker) DO UPDATE SET
+                    label = excluded.label,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (session_date, ticker.upper(), label, json.dumps(payload), now_iso),
+            )
+            con.commit()
+
+    def load_published_snapshot(self, session_date: str, ticker: str) -> dict | None:
+        import json
+        with self._lock, self._connect() as con:
+            row = con.execute(
+                "SELECT payload_json FROM published_snapshots WHERE session_date = ? AND ticker = ?",
+                (session_date, ticker.upper()),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            return json.loads(row["payload_json"])
+        except Exception:
+            return None
+
+    def upsert_iv_point(self, ticker: str, ts: str, iv_30d_pct: float, source: str = "schwab") -> None:
+        with self._lock, self._connect() as con:
+            con.execute(
+                """
+                INSERT INTO iv_history_30d (ticker, ts, iv_30d_pct, source)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(ticker, ts) DO UPDATE SET
+                    iv_30d_pct = excluded.iv_30d_pct,
+                    source = excluded.source
+                """,
+                (ticker.upper(), str(ts), round(float(iv_30d_pct), 2), source),
+            )
+            con.commit()
+
+    def get_iv_history(self, ticker: str, limit: int = 120) -> list[dict]:
+        with self._lock, self._connect() as con:
+            rows = con.execute(
+                """
+                SELECT ts, iv_30d_pct, source FROM iv_history_30d
+                WHERE ticker = ?
+                ORDER BY ts DESC
+                LIMIT ?
+                """,
+                (ticker.upper(), int(limit)),
+            ).fetchall()
+        return [{"ts": r["ts"], "iv_30d_pct": float(r["iv_30d_pct"]), "source": r["source"]} for r in reversed(rows)]
 
     def insert_snapshot(
         self,

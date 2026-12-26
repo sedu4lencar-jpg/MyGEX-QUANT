@@ -451,7 +451,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte, "call")}`, "#22c55e", false);
       }
 
-      addLine(state.levels.gamma_flip, "Flip pub.", "#f59e0b", false);
+      addLine(state.levels.gamma_flip, "Gamma flip", "#f59e0b", false);
       addLine(state.levels.max_pain, "Max pain 0DTE", "#a855f7", true);
 
       const samePw =

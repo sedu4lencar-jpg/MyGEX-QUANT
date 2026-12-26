@@ -40,15 +40,23 @@ router = APIRouter(tags=["dashboard"])
 
 
 def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
-    """Aggregate M1 closed candles into higher timeframe closed candles."""
-    if not m1_bars or period_min <= 1:
-        return m1_bars[:-1] if len(m1_bars) > 1 else m1_bars
-    closed = m1_bars[:-1]
+    """Aggregate closed candles into higher timeframe closed candles aligned by Unix timestamp bucket."""
+    if not m1_bars:
+        return []
+    closed = m1_bars[:-1] if len(m1_bars) > 1 else list(m1_bars)
+    if period_min <= 1:
+        return closed
+    sec = period_min * 60
+    buckets: dict[int, list[dict]] = {}
+    for b in closed:
+        t = int(b["time"])
+        bkt = (t // sec) * sec
+        buckets.setdefault(bkt, []).append(b)
     out = []
-    for i in range(0, len(closed) - period_min + 1, period_min):
-        chunk = closed[i: i + period_min]
+    for bkt in sorted(buckets):
+        chunk = buckets[bkt]
         out.append({
-            "time": chunk[0]["time"],
+            "time": bkt,
             "o": chunk[0]["o"],
             "h": max(b["h"] for b in chunk),
             "l": min(b["l"] for b in chunk),
@@ -111,14 +119,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         spx_spot = float(st.spots.get("SPX", spy_spot * 10.0))
         nq_raw = st.spots.get("NQ")
         es_raw = st.spots.get("ES")
-        nq_spot = float(nq_raw) if (nq_raw and abs(float(nq_raw) - ndx_spot) < ndx_spot * 0.15) else round(ndx_spot * 1.004, 2)
-        es_spot = float(es_raw) if (es_raw and abs(float(es_raw) - spx_spot) < spx_spot * 0.15) else round(spx_spot * 1.004, 2)
+        nq_valid = bool(nq_raw and abs(float(nq_raw) - ndx_spot) < ndx_spot * 0.15)
+        es_valid = bool(es_raw and abs(float(es_raw) - spx_spot) < spx_spot * 0.15)
+        nq_spot = float(nq_raw) if nq_valid else round(ndx_spot * 1.004, 2)
+        es_spot = float(es_raw) if es_valid else round(spx_spot * 1.004, 2)
+        spot_sources = dict(getattr(st, "spot_sources", {}))
+        if not nq_valid:
+            spot_sources["NQ"] = "parity_est"
+        if not es_valid:
+            spot_sources["ES"] = "parity_est"
         bars = list(st.candles_m1.get(tk, []))
         open_px_raw = st.session_open.get(tk)
         prev_close_px = float(st.prev_close.get(tk, spot))
         ov_hi, ov_lo = st.overnight_hi_lo.get(tk, (spot * 1.003, spot * 0.997))
         eq_day = dict(st.equities_day)
         eq_15m = dict(st.equities_15m)
+        eq_15m_real = bool(getattr(st, "equities_15m_real", False))
+        sector_hist = list(getattr(st, "sector_history", []))
         macro_hist = {k: list(v) for k, v in st.macro_history.items()}
         stream_status = {
             "mode": st.status.mode,
@@ -128,6 +145,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "last_ws_msg_ts": st.status.last_ws_msg_ts,
             "last_rest_poll_ts": st.status.last_rest_poll_ts,
             "error": st.status.error,
+            "spot_sources": spot_sources,
         }
 
     # Latest NY session candles only (prevents blending yesterday's VWAP/High/Low)
@@ -372,6 +390,8 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "day_pct": semis_row["day_pct"],
             "m15_pct": semis_row["m15_pct"],
         }
+    breadth["sector_series"] = sector_hist[-120:]
+    breadth["equities_15m_real"] = eq_15m_real
     with st._lock:
         spx_s = float(st.spots.get("SPX", 5980.0))
         spx_p = float(st.prev_close.get("SPX", 0.0))
@@ -428,17 +448,56 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     roro = compute_roro_score(macro_15m, macro_d1, horizon_step_ratio=15.0 / _base_step_min, cov_history_ts=macro_hist)
     synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="SPX")
 
-    # Macro direction table with distinct 1m, 5m, 15m, D1 horizons
+    def _macro_pct_ago(raw_pts: list[dict], minutes: float) -> float:
+        if len(raw_pts) < 2:
+            return 0.0
+        try:
+            t_last = datetime.fromisoformat(str(raw_pts[-1]["ts"]).replace("Z", "+00:00")).timestamp()
+            v_last = float(raw_pts[-1]["value"])
+            target = t_last - minutes * 60.0
+            ref_v = float(raw_pts[-2]["value"])
+            for p in reversed(raw_pts[:-1]):
+                t_p = datetime.fromisoformat(str(p["ts"]).replace("Z", "+00:00")).timestamp()
+                ref_v = float(p["value"])
+                if t_p <= target:
+                    break
+            return (v_last / ref_v - 1.0) * 100.0 if ref_v > 0 else 0.0
+        except Exception:
+            return 0.0
+
+    def _macro_d1_pct(raw_pts: list[dict]) -> float:
+        if len(raw_pts) < 2:
+            return 0.0
+        try:
+            last_dt = datetime.fromisoformat(str(raw_pts[-1]["ts"]).replace("Z", "+00:00")).astimezone(NY)
+            ny_day = last_dt.date()
+            v_last = float(raw_pts[-1]["value"])
+            ref_v = None
+            for p in raw_pts:
+                p_dt = datetime.fromisoformat(str(p["ts"]).replace("Z", "+00:00")).astimezone(NY)
+                if p_dt.date() < ny_day:
+                    ref_v = float(p["value"])
+                elif p_dt.date() == ny_day:
+                    if ref_v is None:
+                        ref_v = float(p["value"])
+                    break
+            if ref_v is None or ref_v <= 0:
+                ref_v = float(raw_pts[0]["value"])
+            return (v_last / ref_v - 1.0) * 100.0 if ref_v > 0 else 0.0
+        except Exception:
+            return 0.0
+
+    # Macro direction table with timestamp-accurate 1m, 5m, 15m, D1 horizons
     macro_direction = []
     for key, meta in st.cfg["macro_proxies"].items():
-        pts = [p["value"] for p in macro_hist.get(key, [])]
-        if len(pts) < 20:
+        raw_pts = macro_hist.get(key, [])
+        if len(raw_pts) < 4:
             continue
-        last_v = pts[-1]
-        c1m = (last_v / pts[-2] - 1.0) * 100.0
-        c5m = (last_v / pts[-3] - 1.0) * 100.0
-        c15m = (last_v / pts[-5] - 1.0) * 100.0
-        cd1 = (last_v / pts[0] - 1.0) * 100.0
+        last_v = float(raw_pts[-1]["value"])
+        c1m = _macro_pct_ago(raw_pts, 1.0)
+        c5m = _macro_pct_ago(raw_pts, 5.0)
+        c15m = _macro_pct_ago(raw_pts, 15.0)
+        cd1 = _macro_d1_pct(raw_pts)
         beta_info = synthetic_macro["betas"].get(key, {})
         macro_direction.append({
             "asset": key,
@@ -671,10 +730,19 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "iv_pct": round(r.iv * 100.0, 1),
         })
 
+    def _macro_summary_for(r_obj: dict) -> str:
+        contribs = r_obj.get("contributions") or []
+        top = sorted(contribs, key=lambda c: abs(float(c.get("z_15m", 0.0))), reverse=True)[:3]
+        parts = [f"{c['asset']} {float(c['z_15m']):+.1f}σ" for c in top if abs(float(c.get("z_15m", 0.0))) > 0.01]
+        ar = r_obj.get("absorption_ratio")
+        if ar is not None:
+            parts.append(f"AR {round(float(ar) * 100)}%")
+        return " · ".join(parts) if parts else "Fatores estáveis no período"
+
     macro_readings = [
-        {"horizon": "1M", "regime": roro_1m["regime"], "summary": "Juros e VIX no curtíssimo prazo"},
-        {"horizon": "5M", "regime": roro_5m["regime"], "summary": "Fluxo DXY e T-Notes em 5m"},
-        {"horizon": "15M", "regime": roro["regime"], "summary": "Direção combinada DXY, US10Y e VIX"},
+        {"horizon": "1M", "regime": roro_1m["regime"], "summary": _macro_summary_for(roro_1m)},
+        {"horizon": "5M", "regime": roro_5m["regime"], "summary": _macro_summary_for(roro_5m)},
+        {"horizon": "15M", "regime": roro["regime"], "summary": _macro_summary_for(roro)},
     ]
 
     open_d = float(_px(open_px))
@@ -812,6 +880,13 @@ def _build_iv_band_payload(tk: str, iv_atm_0dte: float, prev_close_d: float, ope
         iv_30 = WORKER.fetch_30d_iv_atm(tk)
         with st._lock:
             iv_hist = list(st.iv_history.get(tk, []))
+    if len(iv_hist) < 2 and not config.is_demo():
+        try:
+            db_hist = get_history_db().get_iv_history(tk, limit=90)
+            if db_hist:
+                iv_hist = db_hist
+        except Exception:
+            pass
     if iv_30 is not None and iv_30 > 0:
         iv_src = "demo_30d" if config.is_demo() else "schwab_30d_interp"
     elif surface_rows:
@@ -872,11 +947,21 @@ def dashboard_folego(ticker: str = Query("NDX")):
     tk = ticker.upper()
     with st._lock:
         bars = list(st.candles_m1.get(tk, st.candles_m1.get("NDX", [])))
+        h1_bars = list(getattr(st, "candles_h1", {}).get(tk, []))
+    agg_1h = _aggregate_candles(bars, 60)
+    agg_4h = _aggregate_candles(bars, 240)
+    if len(h1_bars) > len(agg_1h):
+        closed_h1 = h1_bars[:-1] if len(h1_bars) > 1 else h1_bars
+        agg_1h = closed_h1
+    if len(h1_bars) >= 40:
+        h1_to_4h = _aggregate_candles(h1_bars, 240)
+        if len(h1_to_4h) > len(agg_4h):
+            agg_4h = h1_to_4h
     by_tf = {
         "5m": _aggregate_candles(bars, 5),
         "15m": _aggregate_candles(bars, 15),
-        "1h": _aggregate_candles(bars, 60),
-        "4h": _aggregate_candles(bars, 240),
+        "1h": agg_1h,
+        "4h": agg_4h,
     }
     return {"ticker": tk, "rows": analyze_all_timeframes(by_tf)}
 

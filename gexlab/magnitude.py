@@ -163,16 +163,37 @@ def _write_disk(path: Path, symbol: str, entry: dict) -> None:
 
 
 def fetch_daily_bars(symbol: str, start: date, end: date, adjustment: str = "raw") -> list[dict]:
-    """Alpaca daily SIP bars. raw for ADV (v * vw is the dollars actually traded), split for ATR."""
-    from gexlab.sources.alpaca import AlpacaSource
-    src = AlpacaSource(priority="low", who="adv")
-    r = src._get(f"{config.ALPACA_DATA_BASE}/v2/stocks/{symbol}/bars",
-                 {"feed": config.ADV_FEED, "timeframe": "1Day", "start": start.isoformat(),
-                  "end": end.isoformat(), "limit": 100, "adjustment": adjustment})
-    if r.status_code != 200:
-        raise SourceError(f"daily {config.ADV_FEED.upper()} bars for {symbol}: HTTP {r.status_code}",
-                          status=r.status_code)
-    return r.json().get("bars") or []
+    """Daily bars: Alpaca SIP when configured, else free Schwab daily history, else Yahoo Finance v8."""
+    from gexlab.sources import alpaca, free_realtime, schwab
+
+    if alpaca.load_credentials() is not None:
+        try:
+            src = alpaca.AlpacaSource(priority="low", who="adv")
+            r = src._get(f"{config.ALPACA_DATA_BASE}/v2/stocks/{symbol}/bars",
+                         {"feed": config.ADV_FEED, "timeframe": "1Day", "start": start.isoformat(),
+                          "end": end.isoformat(), "limit": 100, "adjustment": adjustment})
+            if r.status_code == 200:
+                return r.json().get("bars") or []
+            if schwab.connected():
+                return schwab.daily_bars(symbol, start, end)
+            raise SourceError(f"daily {config.ADV_FEED.upper()} bars for {symbol}: HTTP {r.status_code}",
+                              status=r.status_code)
+        except SourceError:
+            if not schwab.connected():
+                raise
+
+    if schwab.connected():
+        try:
+            bars = schwab.daily_bars(symbol, start, end)
+            if bars:
+                return bars
+        except SourceError:
+            pass
+
+    ybars = free_realtime.fetch_yahoo_daily_bars(symbol, start, end)
+    if ybars:
+        return ybars
+    raise SourceError(f"daily bars unavailable for {symbol} (no Alpaca keys and Schwab/Yahoo returned empty)")
 
 
 def _cached_daily(kind: str, symbol: str, last_completed: date, *, value_key: str, what: str,

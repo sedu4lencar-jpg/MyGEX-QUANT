@@ -45,7 +45,11 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
 
         r_fol = client.get("/api/dashboard/folego?ticker=NDX")
         assert r_fol.status_code == 200
-        assert [row["timeframe"] for row in r_fol.json()["rows"]] == ["5m", "15m", "1h", "4h"]
+        rows_fol = r_fol.json()["rows"]
+        assert [row["timeframe"] for row in rows_fol] == ["5m", "15m", "1h", "4h"]
+        assert all(row["candles"] >= 30 for row in rows_fol)
+        assert len(j["breadth"].get("sector_series") or []) >= 1
+        assert "spot_sources" in j["stream"]
 
         r_wf = client.get("/api/dashboard/whatif?ticker=NDX")
         assert r_wf.status_code == 200
@@ -62,3 +66,18 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
         r_hist = client.get("/api/dashboard/history?date=2026-12-24&ticker=NDX")
         assert r_hist.status_code == 200
         assert "snapshots" in r_hist.json()
+
+
+def test_aggregate_candles_aligns_by_time_bucket():
+    from gexlab.api.routes_dashboard import _aggregate_candles
+    # Bars separated by an overnight gap must never merge into the same 1h bucket
+    bars = [
+        {"time": 1700002800, "o": 100.0, "h": 102.0, "l": 99.0, "c": 101.0},  # hour A
+        {"time": 1700002860, "o": 101.0, "h": 103.0, "l": 100.0, "c": 102.0}, # hour A
+        {"time": 1700060400, "o": 110.0, "h": 112.0, "l": 109.0, "c": 111.0}, # hour B (16h later)
+        {"time": 1700060460, "o": 111.0, "h": 113.0, "l": 110.0, "c": 112.0}, # open bar
+    ]
+    agg = _aggregate_candles(bars, 60)
+    assert len(agg) == 2
+    assert agg[0]["o"] == 100.0 and agg[0]["c"] == 102.0
+    assert agg[1]["o"] == 110.0 and agg[1]["c"] == 111.0

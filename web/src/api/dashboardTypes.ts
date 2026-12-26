@@ -12,6 +12,7 @@ export interface DashboardState {
     last_ws_msg_ts: string | null;
     last_rest_poll_ts: string | null;
     error: string | null;
+    spot_sources?: Record<string, string>;
   };
   kpis: {
     spot: number;
@@ -122,6 +123,8 @@ export interface DashboardState {
       day_pct: number;
       m15_pct: number;
     };
+    equities_15m_real?: boolean;
+    sector_series?: Array<{ ts: string; sectors: Record<string, number> }>;
   };
   macro_direction: Array<{
     asset: string;

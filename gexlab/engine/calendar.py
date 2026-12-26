@@ -60,13 +60,14 @@ class TradingCalendar:
     @property
     def exchange(self) -> bool:
         """True when this is a real exchange calendar (live or a validated disk copy)."""
-        return self.source in ("alpaca", "alpaca_cache")
+        return self.source in ("alpaca", "alpaca_cache", "schwab", "schwab_cache")
 
     def covers(self, start: date, end: date) -> bool:
         return bool(self.covered) and self.covered[0] <= start and self.covered[1] >= end
 
     def to_json(self) -> dict:
-        return {"source": "alpaca", "fetched_at": self.fetched_at,
+        src = self.source if self.source in ("alpaca", "schwab") else ("schwab" if self.source == "schwab_cache" else "alpaca")
+        return {"source": src, "fetched_at": self.fetched_at,
                 "covered": [self.covered[0].isoformat(), self.covered[1].isoformat()] if self.covered else None,
                 "sessions": [{"date": d.isoformat(), "open": s.open.strftime("%H:%M"),
                               "close": s.close.strftime("%H:%M")} for d, s in sorted(self.sessions.items())]}
@@ -74,13 +75,14 @@ class TradingCalendar:
     @classmethod
     def from_json(cls, j: dict) -> "TradingCalendar":
         """Rebuild a saved exchange calendar. Raises ValueError on anything malformed."""
-        if j.get("source") != "alpaca" or not j.get("covered") or not j.get("sessions"):
+        src = j.get("source")
+        if src not in ("alpaca", "schwab") or not j.get("covered") or not j.get("sessions"):
             raise ValueError("not a saved exchange calendar")
         cal = cls.from_alpaca(j["sessions"])
         cal.covered = (date.fromisoformat(j["covered"][0]), date.fromisoformat(j["covered"][1]))
         if not all(cal.covered[0] <= d <= cal.covered[1] for d in cal.sessions):
             raise ValueError("sessions outside the covered range")
-        cal.source, cal.fetched_at = "alpaca_cache", j.get("fetched_at")
+        cal.source, cal.fetched_at = f"{src}_cache", j.get("fetched_at")
         return cal
 
     def provenance(self) -> dict:

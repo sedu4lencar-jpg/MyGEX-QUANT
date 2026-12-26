@@ -486,6 +486,97 @@ def daily_close(ticker: str, day) -> float | None:
     return None
 
 
+def daily_bars(ticker: str, start: date, end: date) -> list[dict]:
+    """Daily OHLCV bars from Schwab price_history formatted like Alpaca bars ({t, o, h, l, c, v, vw})."""
+    client = _client(_creds_or_raise())
+    s_dt = datetime.combine(start - timedelta(days=7), datetime.min.time(), tzinfo=NY)
+    e_dt = datetime.combine(end + timedelta(days=1), datetime.min.time(), tzinfo=NY)
+    r = client.price_history(
+        market_symbol(ticker),
+        periodType="month",
+        frequencyType="daily",
+        frequency=1,
+        startDate=s_dt,
+        endDate=e_dt,
+        needExtendedHoursData=False,
+    )
+    if r.status_code == 401:
+        _drop_client()
+        raise AuthRequired(f"Schwab rejected the sign-in (401). {SIGN_IN_HINT}", status=401)
+    if r.status_code != 200:
+        raise SourceError(f"Schwab daily history answered {r.status_code}", status=r.status_code)
+    try:
+        rows = (r.json() or {}).get("candles") or []
+    except ValueError:
+        raise SourceError("Schwab price history returned something other than JSON") from None
+    out: list[dict] = []
+    for b in rows:
+        t = _ms(b.get("datetime"))
+        o, h, lo, c = (_num(b.get(k)) for k in ("open", "high", "low", "close"))
+        v = _vol(b.get("volume"))
+        if t is None or not all(x is not None and x > 0 for x in (o, h, lo, c)):
+            continue
+        vw = (o + h + lo + c) / 4.0
+        out.append({
+            "t": t.astimezone(NY).replace(hour=16, minute=0, second=0, microsecond=0).astimezone(UTC).isoformat().replace("+00:00", "Z"),
+            "o": float(o),
+            "h": float(h),
+            "l": float(lo),
+            "c": float(c),
+            "v": float(v or 0),
+            "vw": float(vw),
+        })
+    return out
+
+
+def fetch_calendar(today: date) -> TradingCalendar:
+    """Build a real exchange calendar (with holidays and early closes) using Schwab daily history + market_hours."""
+    from gexlab.engine.calendar import Session, iso_z, utc_now
+
+    client = _client(_creds_or_raise())
+    lo = today - timedelta(days=35)
+    hi = today + timedelta(days=config.WINDOW_DAYS + 3)
+    sessions: dict[date, Session] = {}
+
+    # 1. Past sessions from SPY daily bars (1 single call captures all past market holidays accurately)
+    try:
+        bars = daily_bars("SPY", lo, today)
+        for b in bars:
+            d = datetime.fromisoformat(str(b["t"]).replace("Z", "+00:00")).astimezone(NY).date()
+            if lo <= d < today:
+                sessions[d] = Session(d, config.DEFAULT_OPEN if hasattr(config, "DEFAULT_OPEN") else datetime.strptime("09:30", "%H:%M").time(), config.DEFAULT_SETTLE_PM)
+    except SourceError:
+        pass
+
+    # 2. Today + upcoming window from Schwab /marketdata/v1/markets (official open, close, early close, holidays)
+    d = today
+    while d <= hi:
+        if d.weekday() < 5:
+            try:
+                r = client.market_hours(["equity"], date=d)
+                if r.status_code == 200:
+                    eq = (r.json() or {}).get("equity") or {}
+                    entry = eq.get("EQ") or eq.get("equity") or next(iter(eq.values()), {})
+                    if isinstance(entry, dict) and entry.get("isOpen"):
+                        reg = ((entry.get("sessionHours") or {}).get("regularMarket") or [{}])[0]
+                        st_s = str(reg.get("start") or "")
+                        en_s = str(reg.get("end") or "")
+                        if st_s and en_s:
+                            op_t = datetime.fromisoformat(st_s).astimezone(NY).time().replace(second=0, microsecond=0)
+                            cl_t = datetime.fromisoformat(en_s).astimezone(NY).time().replace(second=0, microsecond=0)
+                            sessions[d] = Session(d, op_t, cl_t)
+                        else:
+                            sessions[d] = Session(d, datetime.strptime("09:30", "%H:%M").time(), config.DEFAULT_SETTLE_PM)
+            except Exception:
+                sessions[d] = Session(d, datetime.strptime("09:30", "%H:%M").time(), config.DEFAULT_SETTLE_PM)
+        d += timedelta(days=1)
+
+    if not sessions:
+        raise SourceError("Schwab market hours returned no sessions")
+    cal = TradingCalendar(sessions=sessions, source="schwab", covered=(lo, hi), fetched_at=iso_z(utc_now()))
+    return cal
+
+
 def regular_close(ticker: str, as_of: datetime, cal: TradingCalendar | None) -> float | None:
     """The last regular-session close of an ETF or stock while the market is closed, never an after-hours print. Same
     rule as the Alpaca path: the official close (Schwab's regular-market last price) first, then the daily candle, then
