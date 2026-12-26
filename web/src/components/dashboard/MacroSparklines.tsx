@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import type { SparklineSeries } from "../../api/dashboardTypes";
+import type { DashboardState, SparklineSeries } from "../../api/dashboardTypes";
 import { buildMacroSparkCards, type MacroSparkCardVM } from "../../lib/panelViewModels";
 
 function formatTimeHHMM(tsSec: number): string {
@@ -171,16 +171,21 @@ function SparkCard({ card }: { card: MacroSparkCardVM }) {
 
 export default function MacroSparklines({
   data,
+  macroDirection,
   windowVal,
   liveMode = true,
   onChangeWindow,
 }: {
   data: SparklineSeries | null;
+  macroDirection?: DashboardState["macro_direction"] | null;
   windowVal: "1h" | "4h" | "24h";
   liveMode: boolean;
   onChangeWindow: (w: "1h" | "4h" | "24h", live: boolean) => void;
 }) {
-  const cards = useMemo(() => buildMacroSparkCards(data?.series), [data]);
+  const cards = useMemo(
+    () => buildMacroSparkCards(data?.series, macroDirection),
+    [data, macroDirection],
+  );
 
   return (
     <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>

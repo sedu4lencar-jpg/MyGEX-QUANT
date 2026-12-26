@@ -339,6 +339,7 @@ const MEGACAP_COL2 = ["MSFT", "AMZN", "GOOGL", "TSLA"];
 
 export function buildMacroSparkCards(
   seriesMap: SparklineSeries["series"] | undefined | null,
+  macroDirection?: DashboardState["macro_direction"] | null,
 ): MacroSparkCardVM[] {
   const defs: {
     key: "DXY" | "US02" | "US10" | "USDJPY" | "VIX";
@@ -366,7 +367,22 @@ export function buildMacroSparkCards(
     const lastVal = s?.last ?? (pts.length ? pts[pts.length - 1].value : null);
     const windowDiff = firstVal != null && lastVal != null ? lastVal - firstVal : 0;
     const windowTone: SemanticTone = windowDiff >= 0 ? "up" : "down";
-    const chg = s?.change_pct ?? null;
+
+    // Distinct 15m vs D1: prefer macro_direction m15_pct/d1_pct, else compute 15m from points
+    const md = macroDirection?.find((m) => m.asset.toUpperCase() === d.key);
+    let val15m: number | null = md?.m15_pct ?? null;
+    if (val15m == null && hasData && lastVal != null) {
+      const lastT = pts[pts.length - 1].time;
+      const targetT = lastT - 15 * 60;
+      const refPt = [...pts].reverse().find((p) => p.time <= targetT) ?? pts[Math.max(0, pts.length - 16)];
+      if (refPt && refPt.value !== 0) {
+        val15m =
+          d.unitSuffix === "bps"
+            ? (lastVal - refPt.value) * 100
+            : ((lastVal - refPt.value) / Math.abs(refPt.value)) * 100;
+      }
+    }
+    const valD1: number | null = md?.d1_pct ?? s?.change_pct ?? null;
     const decimals = d.unitSuffix === "bps" ? 1 : 2;
     return {
       key: d.key,
@@ -375,8 +391,8 @@ export function buildMacroSparkCards(
       unitSuffix: d.unitSuffix,
       inverted: d.inverted,
       lastValueText: lastVal != null ? formatNumber(lastVal, d.key === "USDJPY" ? 3 : 2) : null,
-      delta15mText: chg != null ? `${formatSigned(chg, decimals)}${d.unitSuffix}` : "—",
-      deltaD1Text: chg != null ? `${formatSigned(chg, decimals)}${d.unitSuffix}` : "—",
+      delta15mText: val15m != null ? `${formatSigned(val15m, decimals)}${d.unitSuffix}` : "—",
+      deltaD1Text: valD1 != null ? `${formatSigned(valD1, decimals)}${d.unitSuffix}` : "—",
       windowTone,
       points: pts,
       hasData,

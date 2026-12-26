@@ -310,9 +310,9 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
         <div>
           <div className="op-muted" style={{ fontSize: 9 }}>
             {state.ticker === "SPY" || state.ticker === "SPX"
-              ? `RAZÃO ${state.unit}/CADEIA`
+              ? "RAZÃO SPX/SPY"
               : state.ticker === "QQQ" || state.ticker === "NDX"
-              ? `RAZÃO ${state.unit}/CADEIA`
+              ? "RAZÃO NDX/QQQ"
               : `ESCALA ${state.unit}`}
           </div>
           <div style={{ fontFamily: "JetBrains Mono" }}>{levels.ratio_nq_chain.toFixed(4)}</div>

@@ -118,7 +118,7 @@ const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
   layout: LayoutItem[];
 }> = {
   completo: {
-    hidden: [],
+    hidden: ["expiry_matrix", "beyond_gex"],
     showLiveMap: false,
     showKpiRibbon: true,
     layout: DEFAULT_LAYOUT,
@@ -171,7 +171,7 @@ function readVisibility(): VisibilityState {
   } catch {
     /* ignore storage error */
   }
-  return { hidden: [], showLiveMap: true, showKpiRibbon: true, preset: "completo" };
+  return { hidden: ["expiry_matrix", "beyond_gex"], showLiveMap: true, showKpiRibbon: true, preset: "completo" };
 }
 
 function readLayout(): Layout {
@@ -228,6 +228,7 @@ export default function PainelOperacional({
   const unitOptions = unitOptionsFor(ticker);
   const [globalUnit, setGlobalUnit] = useState<string>(() => defaultUnitFor(ticker));
   const [panelUnits, setPanelUnits] = useState<Record<string, string>>(readPanelUnits);
+  const [activeTab, setActiveTab] = useState<"operacional" | "extras">("operacional");
 
   useEffect(() => {
     setGlobalUnit((prev) => (unitOptionsFor(ticker).includes(prev) ? prev : defaultUnitFor(ticker)));
@@ -470,6 +471,7 @@ export default function PainelOperacional({
         return (
           <MacroSparklines
             data={sparklines}
+            macroDirection={state.macro_direction}
             windowVal={sparkWin}
             liveMode={sparkLive}
             onChangeWindow={(w, live) => {
@@ -735,6 +737,61 @@ export default function PainelOperacional({
           </div>
         ) : (
           <>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px", gap: "8px" }}>
+              <div style={{ display: "inline-flex", background: "var(--bg-elevated)", border: "var(--border-subtle)", borderRadius: "5px", padding: "2px", gap: "2px" }}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("operacional")}
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    padding: "3px 10px",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                    background: activeTab === "operacional" ? "var(--border-strong)" : "transparent",
+                    color: activeTab === "operacional" ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  Painel Operacional
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("extras")}
+                  style={{
+                    fontSize: "10.5px",
+                    fontWeight: 600,
+                    padding: "3px 10px",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                    background: activeTab === "extras" ? "var(--border-strong)" : "transparent",
+                    color: activeTab === "extras" ? "var(--text-primary)" : "var(--text-secondary)",
+                  }}
+                >
+                  Lab / Extras
+                </button>
+              </div>
+            </div>
+
+            {activeTab === "extras" ? (
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <GexByExpiryMatrix
+                  state={panelStates.expiry_matrix}
+                  unit={getPanelUnit("expiry_matrix")}
+                  unitOptions={unitOptions}
+                  onSelectUnit={(next) => setPanelUnit("expiry_matrix", next)}
+                />
+                <OptionsBeyondGex
+                  state={panelStates.beyond_gex}
+                  unit={getPanelUnit("beyond_gex")}
+                  unitOptions={unitOptions}
+                  onSelectUnit={(next) => setPanelUnit("beyond_gex", next)}
+                  positions={positions}
+                />
+              </div>
+            ) : (
+              <>
             <MarketCallStrip call={buildPanelViewModel(panelStates.kpi).latestCall} />
             {visibility.showKpiRibbon && (
               <KpiRibbon
@@ -772,6 +829,8 @@ export default function PainelOperacional({
                 </div>
               ))}
             </ResponsiveGridLayout>
+              </>
+            )}
           </>
         )}
       </div>

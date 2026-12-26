@@ -19,7 +19,7 @@ export default function FolegoPanel({ data }: Props) {
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> Medidor de fôlego <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>mesma tendência, não prevê reversão · candles fechados</span>
+          <span className="op-drag-dots">⋮⋮</span> Medidor de fôlego <span className="op-muted" style={{ fontWeight: 400, textTransform: "none" }}>mostra cansaço, não prevê reversão · candles fechados</span>
         </span>
         <span className="op-muted">{data?.ticker ?? "NDX"}</span>
       </div>
@@ -56,7 +56,7 @@ export default function FolegoPanel({ data }: Props) {
                     </span>
                   </td>
                   <td>
-                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "nowrap", whiteSpace: "nowrap" }}>
                       {BADGE_KEYS.map((b) => (
                         <span key={b} className={`op-badge ${r.badges[b] ? "on" : ""}`}>
                           {b}
