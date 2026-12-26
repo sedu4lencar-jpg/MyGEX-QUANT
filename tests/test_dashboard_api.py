@@ -193,3 +193,30 @@ def test_dashboard_whatif_coherence_positions_and_valid_filter(monkeypatch):
     finally:
         top_rec.valid = True
 
+
+def test_fetch_yahoo_rotation_history(monkeypatch):
+    from datetime import datetime, timezone
+    from gexlab.sources import free_realtime
+
+    t0 = int(datetime(2026, 12, 23, 14, 30, tzinfo=timezone.utc).timestamp())
+    fake_bars = {
+        "NVDA": {"prev_close": 100.0, "bars": [{"time": t0 + 300 * i, "c": 100.0 + 0.5 * i} for i in range(6)]},
+        "AAPL": {"prev_close": 200.0, "bars": [{"time": t0 + 300 * i, "c": 200.0 + 0.2 * i} for i in range(6)]},
+        "^NDX": {"prev_close": 20000.0, "bars": [{"time": t0 + 300 * i, "c": 20000.0 + 20.0 * i} for i in range(6)]},
+    }
+    monkeypatch.setattr(
+        free_realtime,
+        "fetch_yahoo_history",
+        lambda sym, interval="5m", range_str="2d": fake_bars.get(sym, {"bars": []}),
+    )
+
+    pts = free_realtime.fetch_yahoo_rotation_history(
+        semis_weights={"NVDA": 10.0},
+        megacaps=["NVDA", "AAPL"],
+    )
+    assert len(pts) == 6
+    # Last bar (i=5): NVDA +2.5%, AAPL +0.5%, avg mega +1.5%, NDX +0.5% -> semis_vs_nq=+2.0, mega_vs_nq=+1.0
+    assert pts[-1]["semis_vs_nq"] == 2.0
+    assert pts[-1]["megacaps_vs_nq"] == 1.0
+
+

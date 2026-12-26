@@ -217,3 +217,106 @@ def fetch_yahoo_equity_15m(symbols: list[str]) -> dict[str, tuple[float | None, 
             out[sym] = (dr, mr)
     return out
 
+
+def fetch_yahoo_rotation_history(
+    semis_weights: dict[str, float],
+    megacaps: list[str],
+    ndx_bars: list[dict] | None = None,
+    ndx_prev_close: float | None = None,
+) -> list[dict]:
+    """Build real intraday Semis x NQ and Megacaps x NQ rotation points (p.p.) from 5m/1d bars."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    NY = ZoneInfo("America/New_York")
+    syms = sorted(set(semis_weights.keys()) | set(megacaps))
+    if not syms:
+        return []
+
+    def _fetch(sym: str) -> tuple[str, dict[int, float], float | None]:
+        yh = fetch_yahoo_history(sym, interval="5m", range_str="2d")
+        bars = yh.get("bars") or []
+        pc = yh.get("prev_close")
+        bmap = {int(b["time"] // 300) * 300: float(b["c"]) for b in bars if b.get("c")}
+        return sym, bmap, (float(pc) if pc and float(pc) > 0 else None)
+
+    eq_maps: dict[str, dict[int, float]] = {}
+    eq_prev: dict[str, float] = {}
+    with ThreadPoolExecutor(max_workers=min(8, len(syms))) as pool:
+        for sym, bmap, pc in pool.map(_fetch, syms):
+            if bmap:
+                eq_maps[sym] = bmap
+                if pc is not None:
+                    eq_prev[sym] = pc
+
+    if not eq_maps:
+        return []
+
+    ndx_bmap: dict[int, float] = {}
+    if ndx_bars:
+        for b in ndx_bars:
+            if b.get("c"):
+                ndx_bmap[int(b["time"] // 300) * 300] = float(b["c"])
+    if not ndx_bmap or not ndx_prev_close or ndx_prev_close <= 0:
+        yh_ndx = fetch_yahoo_history("^NDX", interval="5m", range_str="2d")
+        for b in yh_ndx.get("bars") or []:
+            if b.get("c"):
+                ndx_bmap[int(b["time"] // 300) * 300] = float(b["c"])
+        if not ndx_prev_close or ndx_prev_close <= 0:
+            ndx_prev_close = float(yh_ndx.get("prev_close") or 0.0) or None
+
+    if not ndx_bmap or not ndx_prev_close or ndx_prev_close <= 0:
+        return []
+
+    all_bkts = sorted(ndx_bmap.keys())
+    if not all_bkts:
+        return []
+    last_day = datetime.fromtimestamp(all_bkts[-1], tz=NY).date()
+    day_bkts = [t for t in all_bkts if datetime.fromtimestamp(t, tz=NY).date() == last_day]
+
+    # Infer prev_close from last bar of prior session if Yahoo omitted chartPreviousClose
+    prior_bkts = [t for t in all_bkts if datetime.fromtimestamp(t, tz=NY).date() < last_day]
+    if prior_bkts:
+        last_prior = prior_bkts[-1]
+        for sym, bmap in eq_maps.items():
+            if sym not in eq_prev and last_prior in bmap:
+                eq_prev[sym] = bmap[last_prior]
+
+    out: list[dict] = []
+    for t in day_bkts:
+        ndx_c = ndx_bmap.get(t)
+        if not ndx_c:
+            continue
+        ndx_pct = (ndx_c / ndx_prev_close - 1.0) * 100.0
+
+        s_num = 0.0
+        s_den = 0.0
+        for sym, w in semis_weights.items():
+            c = eq_maps.get(sym, {}).get(t)
+            pc = eq_prev.get(sym)
+            if c is not None and pc and pc > 0:
+                s_num += w * ((c / pc - 1.0) * 100.0)
+                s_den += w
+
+        m_vals = []
+        for sym in megacaps:
+            c = eq_maps.get(sym, {}).get(t)
+            pc = eq_prev.get(sym)
+            if c is not None and pc and pc > 0:
+                m_vals.append((c / pc - 1.0) * 100.0)
+
+        if s_den <= 0 or not m_vals:
+            continue
+        semis_pct = s_num / s_den
+        mega_pct = sum(m_vals) / len(m_vals)
+        ts_iso = datetime.fromtimestamp(t, tz=timezone.utc).isoformat()
+        out.append({
+            "ts": ts_iso,
+            "sectors": {"Semis": round(semis_pct, 3)},
+            "semis_vs_nq": round(semis_pct - ndx_pct, 3),
+            "megacaps_vs_nq": round(mega_pct - ndx_pct, 3),
+        })
+    return out[-120:]
+
+

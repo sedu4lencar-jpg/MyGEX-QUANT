@@ -1087,6 +1087,26 @@ class SchwabStreamWorker:
                     self.state.equities_15m_real = True
                     self.state._record_sector_snapshot_locked()
 
+        if len(self.state.sector_history) < 10:
+            from gexlab.sources.free_realtime import fetch_yahoo_rotation_history
+            with self.state._lock:
+                semis_w = dict(self.state.cfg.get("sectors", {}).get("Semis", {}))
+                megas_l = list(self.state.cfg.get("megacaps", []))
+                ndx_bars_snap = list(self.state.candles_m1.get("NDX") or [])
+                ndx_prev_snap = self.state.prev_close.get("NDX")
+            rot_pts = fetch_yahoo_rotation_history(
+                semis_w,
+                megas_l,
+                ndx_bars=ndx_bars_snap,
+                ndx_prev_close=ndx_prev_snap,
+            )
+            if rot_pts:
+                with self.state._lock:
+                    existing_r = {str(p.get("ts", ""))[:16]: p for p in self.state.sector_history}
+                    for rp in rot_pts:
+                        existing_r.setdefault(str(rp.get("ts", ""))[:16], rp)
+                    self.state.sector_history = [existing_r[k] for k in sorted(existing_r)][-390:]
+
         # Seed real 30-day IV history from SQLite + free Cboe volatility index (^VXN/^VIX/^GVZ)
         for iv_tk in (act, "NDX", "QQQ", "SPX", "SPY"):
             if len(self.state.iv_history.get(iv_tk) or []) >= 5:
