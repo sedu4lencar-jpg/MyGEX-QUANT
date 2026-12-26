@@ -150,15 +150,18 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     if (!chart || !bars.length) return;
     const w = WINDOWS.find((x) => x.label === label) ?? WINDOWS[2];
     const total = bars.length;
+    const visible = Math.min(total, w.bars);
+    const rightPad = Math.max(18, Math.round(visible * 0.24));
+    const leftPad = Math.max(3, Math.round(visible * 0.02));
     if (w.bars >= total || total <= 12) {
       chart.timeScale().setVisibleLogicalRange({
-        from: -4,
-        to: total + 20,
+        from: -leftPad,
+        to: total + rightPad,
       });
     } else {
       chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(-4, total - w.bars),
-        to: total + 20,
+        from: Math.max(-leftPad, total - w.bars),
+        to: total + rightPad,
       });
     }
   };
