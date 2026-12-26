@@ -22,7 +22,7 @@ def test_folego_closed_candles_analysis():
     c5 = _make_candles(120, drift=3.0)
     res = analyze_timeframe(c5, "5m")
     assert res["timeframe"] == "5m"
-    assert res["candles"] == 120
+    assert 1 <= res["candles"] < 120
     assert res["status"] in ("com fôlego", "perdendo fôlego", "cansado")
     assert 0.0 <= res["rsi"] <= 100.0
     assert 0.0 <= res["new_extreme_6c_pct"] <= 100.0

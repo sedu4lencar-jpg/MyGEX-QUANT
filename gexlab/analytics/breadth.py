@@ -426,7 +426,6 @@ def compute_roro_score(
             ("VIX", "VIX", -1),
             ("USDJPY", "USD/JPY", 1),
             ("US10", "T-Note 10Y", -1),
-            ("US02", "T-Note 2Y", -1),
             ("DXY", "DXY", -1),
         ]
         bench_key = "SPX"

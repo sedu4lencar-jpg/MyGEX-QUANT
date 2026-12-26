@@ -65,6 +65,8 @@ def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
             "l": min(b["l"] for b in chunk),
             "c": chunk[-1]["c"],
         })
+    if len(out) > 1 and out[-1]["time"] + sec > int(m1_bars[-1]["time"]):
+        out.pop()
     return out
 
 
@@ -244,14 +246,15 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         econ_events = []
     mex_rules = mex_time_rules(now_utc, economic_events=econ_events)
 
-    # Partition 0DTE (disabled after 18h BRT in live mode) vs <= 14DTE vs Geral OI
-    recs_14 = [r for r in recs if r.dte <= 14]
+    # Partition 0DTE (disabled after 18h BRT in live mode) vs 1..14DTE vs Geral OI
+    recs_0_all = [r for r in recs if r.dte == 0]
+    recs_14 = [r for r in recs if 0 < r.dte <= 14]
     if not recs_14:
         recs_14 = recs
     if mex_rules["disable_0dte"] and not config.is_demo():
         recs_0 = recs_14
     else:
-        recs_0 = [r for r in recs_14 if r.dte == 0]
+        recs_0 = recs_0_all
         if not recs_0 and recs_14:
             min_dte = min(r.dte for r in recs_14)
             recs_0 = [r for r in recs_14 if r.dte == min_dte]
@@ -664,7 +667,11 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
                 "equiv_price": round(spot * sec_cfg["ratio"], 2),
             }
 
-    regime_label = "+GAMMA" if exp0.total_net_gex >= 0 else "-GAMMA"
+    regime_label = (
+        ("+GAMMA" if display_spot >= flip_d else "-GAMMA")
+        if flip_d is not None
+        else ("+GAMMA" if exp0.total_net_gex >= 0 else "-GAMMA")
+    )
     flip_dist_live = round(display_spot - flip_d, 2) if flip_d is not None else None
     flip_pub = _px(pub_snap.get("gamma_flip"))
     flip_dist_pub = round(display_spot - flip_pub, 2) if flip_pub is not None else None
@@ -993,6 +1000,26 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "g_minus": gm_d,
             "pw_0dte": pw0_d,
             "pw_14d": pw14_d,
+            "cw_14d_gex": (
+                round(float(exp14.call_gex[int(np.argmin(np.abs(exp14.strikes - cw14_native)))]), 2)
+                if cw14_native is not None and exp14.strikes.size > 0
+                else None
+            ),
+            "cw_0dte_gex": (
+                round(float(exp0.call_gex[int(np.argmin(np.abs(exp0.strikes - cw0_native)))]), 2)
+                if cw0_native is not None and exp0.strikes.size > 0
+                else None
+            ),
+            "pw_0dte_gex": (
+                round(float(exp0.put_gex[int(np.argmin(np.abs(exp0.strikes - pw0_native)))]), 2)
+                if pw0_native is not None and exp0.strikes.size > 0
+                else None
+            ),
+            "pw_14d_gex": (
+                round(float(exp14.put_gex[int(np.argmin(np.abs(exp14.strikes - pw14_native)))]), 2)
+                if pw14_native is not None and exp14.strikes.size > 0
+                else None
+            ),
             "cw_geral": cw_geral_d,
             "pw_geral": pw_geral_d,
             "cw_vol": cw_vol_d,

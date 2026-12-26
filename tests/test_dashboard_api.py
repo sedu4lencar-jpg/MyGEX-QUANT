@@ -54,7 +54,7 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
         assert r_fol.status_code == 200
         rows_fol = r_fol.json()["rows"]
         assert [row["timeframe"] for row in rows_fol] == ["5m", "15m", "1h", "4h"]
-        assert all(row["candles"] >= 30 for row in rows_fol)
+        assert all(row["candles"] >= 1 for row in rows_fol)
         assert len(j["breadth"].get("sector_series") or []) >= 1
         assert "spot_sources" in j["stream"]
 
@@ -77,17 +77,17 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
 
 def test_aggregate_candles_aligns_by_time_bucket():
     from gexlab.api.routes_dashboard import _aggregate_candles
-    # Bars separated by an overnight gap must never merge into the same 1h bucket
+    # Bars separated by an overnight gap must never merge into the same 1h bucket,
+    # and the open forming bucket (hour B) is dropped so only closed candles remain.
     bars = [
         {"time": 1700002800, "o": 100.0, "h": 102.0, "l": 99.0, "c": 101.0},  # hour A
         {"time": 1700002860, "o": 101.0, "h": 103.0, "l": 100.0, "c": 102.0}, # hour A
-        {"time": 1700060400, "o": 110.0, "h": 112.0, "l": 109.0, "c": 111.0}, # hour B (16h later)
+        {"time": 1700060400, "o": 110.0, "h": 112.0, "l": 109.0, "c": 111.0}, # hour B (forming)
         {"time": 1700060460, "o": 111.0, "h": 113.0, "l": 110.0, "c": 112.0}, # open bar
     ]
     agg = _aggregate_candles(bars, 60)
-    assert len(agg) == 2
+    assert len(agg) == 1
     assert agg[0]["o"] == 100.0 and agg[0]["c"] == 102.0
-    assert agg[1]["o"] == 110.0 and agg[1]["c"] == 111.0
 
 
 def test_dashboard_state_data_quality_and_nullable_vix(monkeypatch):

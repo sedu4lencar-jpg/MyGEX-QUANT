@@ -563,7 +563,7 @@ def compute_expected_move(
         em_source = "straddle"
     else:
         straddle = round(0.79788456 * sigma_day, 4) if sigma_day > 0 else raw_straddle
-        em_08 = 0.80 * sigma_day if sigma_day > 0 else 0.80 * raw_straddle
+        em_08 = 0.80 * straddle if straddle > 0 else 0.0
         em_source = "iv_atm"
     if session_high is not None and session_low is not None and em_08 > 0:
         em_covered_pct = ((session_high - session_low) / (2.0 * em_08)) * 100.0

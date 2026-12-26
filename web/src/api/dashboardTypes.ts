@@ -80,6 +80,10 @@ export interface DashboardState {
     g_minus: number | null;
     pw_0dte: number | null;
     pw_14d: number | null;
+    cw_14d_gex?: number | null;
+    cw_0dte_gex?: number | null;
+    pw_0dte_gex?: number | null;
+    pw_14d_gex?: number | null;
     cw_geral?: number | null;
     pw_geral?: number | null;
     cw_vol?: number | null;

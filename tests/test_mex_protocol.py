@@ -23,7 +23,7 @@ def test_roro_gold_vs_nasdaq_profiles_and_derivative():
 
     nasdaq = compute_roro_score(m15, d1, profile="nasdaq", prev_score=-10)
     assert nasdaq["profile"] == "nasdaq"
-    assert any(c["asset"] == "US02" for c in nasdaq["contributions"])
+    assert [c["asset"] for c in nasdaq["contributions"]] == ["SPX", "VIX", "USDJPY", "US10", "DXY"]
     assert nasdaq["score_delta"] == nasdaq["score"] - (-10)
 
     m15_gold = {
@@ -50,7 +50,7 @@ def test_expected_move_iv_atm_fallback_when_no_valid_straddle():
     em = compute_expected_move(spot=500.0, call_atm_price=5.0, put_atm_price=5.0, iv_atm=0.16, has_valid_straddle=False)
     assert em["em_source"] == "iv_atm"
     assert em["sigma_day"] > 0
-    assert abs(em["em_08"] - round(0.8 * em["sigma_day"], 2)) <= 0.02
+    assert abs(em["em_08"] - round(0.8 * em["straddle"], 2)) <= 0.02
 
 
 def test_mex_time_rules_0dte_cutoff_windows_and_news():

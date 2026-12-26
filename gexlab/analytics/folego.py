@@ -240,6 +240,23 @@ def _evaluate_index(
     }
 
 
+def _candles_since_last_pivot(closes: np.ndarray, ema20: np.ndarray) -> int:
+    """Count closed candles since the last confirmed EMA20 trend-direction pivot."""
+    n = closes.size
+    if n <= 1:
+        return int(n)
+    cur_up = bool(closes[-1] >= ema20[-1]) if np.isfinite(ema20[-1]) else True
+    count = 1
+    for i in range(n - 2, -1, -1):
+        if not np.isfinite(ema20[i]):
+            break
+        up_i = bool(closes[i] >= ema20[i])
+        if up_i != cur_up:
+            break
+        count += 1
+    return min(count, max(1, n - 1))
+
+
 def analyze_timeframe(candles: Sequence[dict], timeframe: str) -> dict:
     """Analyze closed OHLC candles for a single timeframe (5m, 15m, 1h, 4h).
 
@@ -270,6 +287,7 @@ def analyze_timeframe(candles: Sequence[dict], timeframe: str) -> dict:
     atr14 = compute_atr(highs, lows, closes, 14)
 
     curr = _evaluate_index(n - 1, highs, lows, closes, rsi, hist, adx, er, ema20, atr14)
+    leg_candles = _candles_since_last_pivot(closes, ema20)
 
     # Empirical probability over last 60 closed candles of making a new high/low in next 6 candles
     # given a similar Fôlego state
@@ -302,7 +320,7 @@ def analyze_timeframe(candles: Sequence[dict], timeframe: str) -> dict:
 
     return {
         "timeframe": timeframe,
-        "candles": n,
+        "candles": leg_candles,
         "status": curr["status"],
         "phrase": phrase,
         "rsi": curr["rsi"],

@@ -288,16 +288,23 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         });
       };
 
+      const explicitGex = (val: number | null | undefined, px: number | null | undefined, side: "call" | "put"): string => {
+        if (val != null && Number.isFinite(val) && Math.abs(val) >= 1e3) {
+          return ` ${fmtGexShort(val)}`;
+        }
+        return gexStrFor(px, side);
+      };
+
       if (activePills.GEX) {
         const sameCw =
           state.levels.cw_0dte != null &&
           state.levels.cw_14d != null &&
           Math.abs(state.levels.cw_0dte - state.levels.cw_14d) < 1e-4;
         if (sameCw) {
-          pushPill("cw", "Call wall 0DTE/14d", state.levels.cw_0dte, "#94a3b8", gexStrFor(state.levels.cw_0dte, "call"));
+          pushPill("cw", "Call wall 0DTE/14d", state.levels.cw_0dte, "#94a3b8", explicitGex(state.levels.cw_0dte_gex, state.levels.cw_0dte, "call"));
         } else {
-          pushPill("cw14", "Call wall 14d", state.levels.cw_14d, "#94a3b8", gexStrFor(state.levels.cw_14d, "call"));
-          pushPill("cw0", "Call wall 0DTE", state.levels.cw_0dte, "#cbd5e1", gexStrFor(state.levels.cw_0dte, "call"));
+          pushPill("cw14", "Call wall 14d", state.levels.cw_14d, "#94a3b8", explicitGex(state.levels.cw_14d_gex, state.levels.cw_14d, "call"));
+          pushPill("cw0", "Call wall 0DTE", state.levels.cw_0dte, "#cbd5e1", explicitGex(state.levels.cw_0dte_gex, state.levels.cw_0dte, "call"));
         }
         pushPill("flip", "Gamma flip", state.levels.gamma_flip, "#f59e0b");
         pushPill("mp", "Max pain", state.levels.max_pain, "#a78bfa");
@@ -306,10 +313,10 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           state.levels.pw_14d != null &&
           Math.abs(state.levels.pw_0dte - state.levels.pw_14d) < 1e-4;
         if (samePw) {
-          pushPill("pw", "Put wall 0DTE/14d", state.levels.pw_0dte, "#94a3b8", gexStrFor(state.levels.pw_0dte, "put"));
+          pushPill("pw", "Put wall 0DTE/14d", state.levels.pw_0dte, "#94a3b8", explicitGex(state.levels.pw_0dte_gex, state.levels.pw_0dte, "put"));
         } else {
-          pushPill("pw0", "Put wall 0DTE", state.levels.pw_0dte, "#cbd5e1", gexStrFor(state.levels.pw_0dte, "put"));
-          pushPill("pw14", "Put wall 14d", state.levels.pw_14d, "#94a3b8", gexStrFor(state.levels.pw_14d, "put"));
+          pushPill("pw0", "Put wall 0DTE", state.levels.pw_0dte, "#cbd5e1", explicitGex(state.levels.pw_0dte_gex, state.levels.pw_0dte, "put"));
+          pushPill("pw14", "Put wall 14d", state.levels.pw_14d, "#94a3b8", explicitGex(state.levels.pw_14d_gex, state.levels.pw_14d, "put"));
         }
       }
       if (activePills["Ao vivo"]) {

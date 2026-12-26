@@ -150,7 +150,7 @@ export default function NasdaqHeatmap({ state }: { state: DashboardState }) {
         height: "100%",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", paddingRight: "26px" }}>
         <div>
           <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
             Mapa de calor · Nasdaq 100
