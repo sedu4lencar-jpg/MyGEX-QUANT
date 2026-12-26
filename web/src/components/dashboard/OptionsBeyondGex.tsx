@@ -27,6 +27,7 @@ const fmtPrem = (v: number) => {
 
 export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUnit, positions = "oi" }: Props) {
   const [whatIf, setWhatIf] = useState<WhatIfResponse | null>(null);
+  const spotBucket = Math.round(state.kpis.spot / Math.max(state.kpis.spot * 0.0025, 0.5));
 
   useEffect(() => {
     let cancelled = false;
@@ -39,7 +40,7 @@ export default function OptionsBeyondGex({ state, unit, unitOptions, onSelectUni
     return () => {
       cancelled = true;
     };
-  }, [state.ticker, state.kpis.net_gex, positions]);
+  }, [state.ticker, positions, spotBucket]);
 
   const bg = state.beyond_gex;
   if (!bg) return null;

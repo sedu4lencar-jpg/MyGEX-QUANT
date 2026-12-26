@@ -69,6 +69,10 @@ export function convertDashboardState(state: DashboardState, targetUnit: string)
       g_minus: px(state.levels.g_minus),
       pw_0dte: px(state.levels.pw_0dte),
       pw_14d: px(state.levels.pw_14d),
+      cw_geral: state.levels.cw_geral != null ? px(state.levels.cw_geral) : state.levels.cw_geral,
+      pw_geral: state.levels.pw_geral != null ? px(state.levels.pw_geral) : state.levels.pw_geral,
+      cw_vol: state.levels.cw_vol != null ? px(state.levels.cw_vol) : state.levels.cw_vol,
+      pw_vol: state.levels.pw_vol != null ? px(state.levels.pw_vol) : state.levels.pw_vol,
     },
     day_map: {
       ...state.day_map,
@@ -99,13 +103,15 @@ export function convertDashboardState(state: DashboardState, targetUnit: string)
       ...g,
       strike: px(g.strike) ?? g.strike,
     })),
-    candles_m1: state.candles_m1.map((b) => ({
-      ...b,
-      open: px(b.open) ?? b.open,
-      high: px(b.high) ?? b.high,
-      low: px(b.low) ?? b.low,
-      close: px(b.close) ?? b.close,
-    })),
+    candles_m1: state.candles_m1
+      ? state.candles_m1.map((b) => ({
+          ...b,
+          open: px(b.open) ?? b.open,
+          high: px(b.high) ?? b.high,
+          low: px(b.low) ?? b.low,
+          close: px(b.close) ?? b.close,
+        }))
+      : state.candles_m1,
     iv_band: state.iv_band
       ? {
           ...state.iv_band,

@@ -360,8 +360,17 @@ class HybridMarketState:
         exp14,
         raw_flip: float | None,
         now_ts: float | None = None,
+        allow_lock: bool = True,
     ) -> dict[str, float | None]:
         """Lock daily Gamma levels (Call/Put Walls 0DTE/14d and Gamma Flip) and only change on relevant events."""
+        if not allow_lock:
+            return {
+                "cw_0dte": exp0.call_wall,
+                "pw_0dte": exp0.put_wall,
+                "cw_14d": exp14.call_wall,
+                "pw_14d": exp14.put_wall,
+                "gamma_flip": raw_flip,
+            }
         now_t = time.time() if now_ts is None else now_ts
         key = (ny_day_str, ticker.upper(), positions)
         brk_buf = max(strike_step * 0.75, spot * 0.0025)
@@ -492,7 +501,11 @@ class HybridMarketState:
                     # Keep hot WS bid/ask/last/iv/volume, refresh OI & validity from REST
                     prev.oi = rec.oi
                     prev.settlement = rec.settlement
+                    prev.valid = rec.valid
                 else:
+                    if prev is not None:
+                        rec.delta_volume = prev.delta_volume
+                        rec.prev_volume = prev.prev_volume if prev.prev_volume > 0 else float(rec.volume)
                     existing[rec.symbol] = rec
             self.status.last_rest_poll_ts = datetime.now(timezone.utc).isoformat()
 
@@ -724,6 +737,11 @@ class HybridMarketState:
                         self._upsert_macro_point_locked("SPX", px, now_iso)
                 elif key == "$VIX":
                     self._upsert_macro_point_locked("VIX", px, now_iso)
+                    self.iv_30d.setdefault("SPX", px / 100.0)
+                    self.iv_30d.setdefault("SPY", px / 100.0)
+                elif key == "$VXN":
+                    self.iv_30d.setdefault("NDX", px / 100.0)
+                    self.iv_30d.setdefault("QQQ", px / 100.0)
                 elif key in etf_macro_map:
                     m_alias, mode, dur = etf_macro_map[key]
                     pts = self.macro_history.setdefault(m_alias, [])
@@ -1017,8 +1035,11 @@ class SchwabStreamWorker:
                         if yh.get("prev_close"):
                             self.state.prev_close.setdefault("SPX", float(yh["prev_close"]))
 
-        # Futures NQ/ES: use Yahoo only if not already fed by Schwab quotes/stream
-        for fut_k, ysym in (("NQ", "NQ=F"), ("ES", "ES=F")):
+        # Futures NQ/ES (and GC=F for GLD->XAU dynamic ratio): use Yahoo only if not already fed by Schwab
+        fut_y_pairs = [("NQ", "NQ=F"), ("ES", "ES=F")]
+        if self.state.active_ticker.upper() == "GLD" or "GLD" in self.state.spots:
+            fut_y_pairs.append(("XAU", "GC=F"))
+        for fut_k, ysym in fut_y_pairs:
             if fut_k not in self.state.spots:
                 yh = fetch_yahoo_history(ysym, interval="1m", range_str="1d")
                 if yh.get("price"):
@@ -1088,18 +1109,75 @@ class SchwabStreamWorker:
                     self.state._record_sector_snapshot_locked()
 
         if len(self.state.sector_history) < 10:
-            from gexlab.sources.free_realtime import fetch_yahoo_rotation_history
+            rot_pts: list[dict] = []
             with self.state._lock:
                 semis_w = dict(self.state.cfg.get("sectors", {}).get("Semis", {}))
                 megas_l = list(self.state.cfg.get("megacaps", []))
                 ndx_bars_snap = list(self.state.candles_m1.get("NDX") or [])
                 ndx_prev_snap = self.state.prev_close.get("NDX")
-            rot_pts = fetch_yahoo_rotation_history(
-                semis_w,
-                megas_l,
-                ndx_bars=ndx_bars_snap,
-                ndx_prev_close=ndx_prev_snap,
-            )
+
+            if schwab.connected():
+                try:
+                    creds = schwab.load_credentials()
+                    if creds is not None:
+                        client = schwab._client(creds)
+                        from gexlab.engine.calendar import NY as _NY
+                        syms_rot = sorted(set(semis_w.keys()) | set(megas_l))
+                        eq_maps: dict[str, dict[int, float]] = {}
+                        eq_prev: dict[str, float] = {}
+                        for sym in syms_rot:
+                            ph = client.price_history(sym, periodType="day", period=2, frequencyType="minute", frequency=5, needExtendedHoursData=False)
+                            if ph.ok:
+                                jph = ph.json() or {}
+                                pc = jph.get("previousClose")
+                                if pc and float(pc) > 0:
+                                    eq_prev[sym] = float(pc)
+                                bmap = {
+                                    (int(c["datetime"] // 1000) // 300) * 300: float(c["close"])
+                                    for c in (jph.get("candles") or [])
+                                    if c.get("close")
+                                }
+                                if bmap:
+                                    eq_maps[sym] = bmap
+                        ndx_bmap = {(b["time"] // 300) * 300: float(b["c"]) for b in ndx_bars_snap if b.get("c")}
+                        if ndx_bmap and ndx_prev_snap and ndx_prev_snap > 0 and eq_maps:
+                            all_bkts = sorted(ndx_bmap.keys())
+                            last_day = datetime.fromtimestamp(all_bkts[-1], tz=_NY).date()
+                            prior_bkts = [t for t in all_bkts if datetime.fromtimestamp(t, tz=_NY).date() < last_day]
+                            if prior_bkts:
+                                lp = prior_bkts[-1]
+                                for sym, bm in eq_maps.items():
+                                    if sym not in eq_prev and lp in bm:
+                                        eq_prev[sym] = bm[lp]
+                            for t in [x for x in all_bkts if datetime.fromtimestamp(x, tz=_NY).date() == last_day]:
+                                nc = ndx_bmap.get(t)
+                                if not nc:
+                                    continue
+                                ndx_pct = (nc / ndx_prev_snap - 1.0) * 100.0
+                                s_num = sum(w * ((eq_maps[s][t] / eq_prev[s] - 1.0) * 100.0) for s, w in semis_w.items() if t in eq_maps.get(s, {}) and eq_prev.get(s))
+                                s_den = sum(w for s, w in semis_w.items() if t in eq_maps.get(s, {}) and eq_prev.get(s))
+                                m_vals = [(eq_maps[s][t] / eq_prev[s] - 1.0) * 100.0 for s in megas_l if t in eq_maps.get(s, {}) and eq_prev.get(s)]
+                                if s_den > 0 and m_vals:
+                                    semis_pct = s_num / s_den
+                                    mega_pct = sum(m_vals) / len(m_vals)
+                                    rot_pts.append({
+                                        "ts": datetime.fromtimestamp(t, tz=timezone.utc).isoformat(),
+                                        "sectors": {"Semis": round(semis_pct, 3)},
+                                        "semis_vs_nq": round(semis_pct - ndx_pct, 3),
+                                        "megacaps_vs_nq": round(mega_pct - ndx_pct, 3),
+                                    })
+                            rot_pts = rot_pts[-120:]
+                except Exception:
+                    rot_pts = []
+
+            if not rot_pts:
+                from gexlab.sources.free_realtime import fetch_yahoo_rotation_history
+                rot_pts = fetch_yahoo_rotation_history(
+                    semis_w,
+                    megas_l,
+                    ndx_bars=ndx_bars_snap,
+                    ndx_prev_close=ndx_prev_snap,
+                )
             if rot_pts:
                 with self.state._lock:
                     existing_r = {str(p.get("ts", ""))[:16]: p for p in self.state.sector_history}
@@ -1107,7 +1185,7 @@ class SchwabStreamWorker:
                         existing_r.setdefault(str(rp.get("ts", ""))[:16], rp)
                     self.state.sector_history = [existing_r[k] for k in sorted(existing_r)][-390:]
 
-        # Seed real 30-day IV history from SQLite + free Cboe volatility index (^VXN/^VIX/^GVZ)
+        # Seed real 30-day IV history from SQLite + Schwab ($VXN/$VIX) first, Yahoo fallback
         for iv_tk in (act, "NDX", "QQQ", "SPX", "SPY"):
             if len(self.state.iv_history.get(iv_tk) or []) >= 5:
                 continue
@@ -1117,15 +1195,39 @@ class SchwabStreamWorker:
             except Exception:
                 pass
             if len(db_pts) < 5:
-                y_iv = fetch_yahoo_30d_iv_history(iv_tk)
-                if y_iv:
+                s_iv_pts: list[dict] = []
+                if schwab.connected() and iv_tk in ("NDX", "QQQ", "SPX", "SPY"):
+                    try:
+                        creds = schwab.load_credentials()
+                        if creds is not None:
+                            client = schwab._client(creds)
+                            v_sym = "$VXN" if iv_tk in ("NDX", "QQQ") else "$VIX"
+                            ph_v = client.price_history(v_sym, periodType="month", period=2, frequencyType="daily", frequency=1, needExtendedHoursData=False)
+                            if ph_v.ok:
+                                for c in (ph_v.json() or {}).get("candles") or []:
+                                    if c.get("close") and float(c["close"]) > 0:
+                                        dt_s = datetime.fromtimestamp(int(c["datetime"] // 1000), tz=timezone.utc).date().isoformat()
+                                        s_iv_pts.append({"ts": dt_s, "iv_30d_pct": round(float(c["close"]), 2)})
+                    except Exception:
+                        s_iv_pts = []
+                if s_iv_pts:
                     try:
                         db = get_history_db()
-                        for pt in y_iv:
-                            db.upsert_iv_point(iv_tk, pt["ts"], pt["iv_30d_pct"], source="yahoo_vol_idx")
+                        for pt in s_iv_pts:
+                            db.upsert_iv_point(iv_tk, pt["ts"], pt["iv_30d_pct"], source="schwab_vol_idx")
                         db_pts = db.get_iv_history(iv_tk, limit=90)
                     except Exception:
-                        db_pts = y_iv
+                        db_pts = s_iv_pts
+                else:
+                    y_iv = fetch_yahoo_30d_iv_history(iv_tk)
+                    if y_iv:
+                        try:
+                            db = get_history_db()
+                            for pt in y_iv:
+                                db.upsert_iv_point(iv_tk, pt["ts"], pt["iv_30d_pct"], source="yahoo_vol_idx")
+                            db_pts = db.get_iv_history(iv_tk, limit=90)
+                        except Exception:
+                            db_pts = y_iv
             if db_pts:
                 with self.state._lock:
                     self.state.iv_history[iv_tk] = db_pts
@@ -1307,8 +1409,10 @@ class SchwabStreamWorker:
             today_ny = ny_today(datetime.now(timezone.utc))
             nq_fut = fut_mod.front_contract("NDX", today_ny).symbol
             es_fut = fut_mod.front_contract("SPX", today_ny).symbol
+            code_q = nq_fut.replace("/NQ", "")
+            gc_fut = f"/GC{code_q}"
             eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
-            all_syms = [*eq_syms, "$NDX", "$SPX", "$VIX", "QQQ", "SPY", "GLD", "SLV", "IBIT", "UUP", "SHY", "IEF", "FXY", nq_fut, es_fut]
+            all_syms = [*eq_syms, "$NDX", "$SPX", "$VIX", "$VXN", "QQQ", "SPY", "GLD", "SLV", "IBIT", "UUP", "SHY", "IEF", "FXY", nq_fut, es_fut, gc_fut]
             resp = client.quotes(all_syms)
             if not resp.ok:
                 return
@@ -1325,6 +1429,17 @@ class SchwabStreamWorker:
                     with self.state._lock:
                         self.state.spots["ES"] = float(last_px)
                         self.state.spot_sources["ES"] = "schwab_rest"
+                    continue
+                if sym == gc_fut and last_px and float(last_px) > 0:
+                    with self.state._lock:
+                        self.state.spots["XAU"] = float(last_px)
+                        self.state.spot_sources["XAU"] = "schwab_rest"
+                    continue
+                if sym == "$VXN" and last_px and float(last_px) > 0:
+                    with self.state._lock:
+                        vxn_iv = float(last_px) / 100.0
+                        self.state.iv_30d.setdefault("NDX", vxn_iv)
+                        self.state.iv_30d.setdefault("QQQ", vxn_iv)
                     continue
                 self.state.apply_ws_equity_tick(
                     sym,
@@ -1620,7 +1735,7 @@ class SchwabStreamWorker:
             # 1. Subscribe equities + $indices + macro ETF proxies
             eq_syms = [t for s in self.state.cfg["sectors"].values() for t in s]
             macro_syms = [m["symbol"] for m in self.state.cfg["macro_proxies"].values()]
-            index_syms = ["$NDX", "$SPX", "$VIX", "$TNX", "$IRX", "QQQ", "SPY", "GLD", "SLV", "IBIT"]
+            index_syms = ["$NDX", "$SPX", "$VIX", "$VXN", "$TNX", "$IRX", "QQQ", "SPY", "GLD", "SLV", "IBIT"]
             all_eq = list(dict.fromkeys([*eq_syms, *macro_syms, *index_syms]))
             streamer.send(streamer.level_one_equities(all_eq, "0,1,2,3,8,43"))
             self.state.status.subscribed_equities = len(all_eq)

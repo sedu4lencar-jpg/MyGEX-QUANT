@@ -80,11 +80,28 @@ export interface DashboardState {
     g_minus: number | null;
     pw_0dte: number | null;
     pw_14d: number | null;
+    cw_geral?: number | null;
+    pw_geral?: number | null;
+    cw_vol?: number | null;
+    pw_vol?: number | null;
     qqq_spot: number;
     ndx_spot?: number;
     spy_spot?: number;
     spx_spot?: number;
     ratio_nq_chain: number;
+  };
+  mex_execution?: {
+    brt_time: string;
+    disable_0dte: boolean;
+    window_blocked: boolean;
+    news_blocked: boolean;
+    active_news: string | null;
+    blocked_reasons: string[];
+    macro_profile: string;
+    macro_confirmed: boolean;
+    exit_on_macro_flip: boolean;
+    active_wall_state: string;
+    em_source: string;
   };
   day_map: {
     open: number;
@@ -253,6 +270,13 @@ export interface DashboardState {
     low: number;
     close: number;
   }>;
+  candles_m1_delta?: Array<{
+    time: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+  }>;
   iv_band?: {
     iv_atm_30d_pct: number;
     iv_atm_0dte_pct: number;
@@ -278,6 +302,7 @@ export interface KeyZoneItem {
   distance_pts: number;
   distance_sigma: number;
   status: "testando" | "intacta" | "rompida";
+  wall_state?: "intacta" | "testando" | "rejeicao" | "rompimento" | "aceitacao";
   bucket: "ACIMA" | "NO_PRECO" | "ABAIXO";
 }
 

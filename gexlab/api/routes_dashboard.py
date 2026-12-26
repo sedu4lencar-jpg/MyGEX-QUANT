@@ -35,8 +35,11 @@ from gexlab.core.zones import cluster_key_zones
 from gexlab.db.timeseries import get_history_db
 from gexlab.sources.schwab_stream import WORKER
 
+from gexlab.engine.calendar import mex_time_rules
+
 BRT = ZoneInfo("America/Sao_Paulo")
 router = APIRouter(tags=["dashboard"])
+_LAST_RORO_SCORE: dict[str, int] = {}
 
 
 def _aggregate_candles(m1_bars: list[dict], period_min: int) -> list[dict]:
@@ -203,7 +206,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     else:
         for sec_name, sec_cfg in st.cfg.get("secondary_assets", {}).items():
             if sec_cfg["etf"] == tk and u == sec_name:
-                scale = float(sec_cfg["ratio"])
+                if sec_name == "XAU" and st.spots.get("XAU") and spot > 0:
+                    scale = float(st.spots["XAU"]) / spot
+                else:
+                    scale = float(sec_cfg["ratio"])
                 display_unit = sec_name
                 break
 
@@ -228,18 +234,28 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     total_contracts_raw = len(recs)
     valid_recs = [r for r in recs if getattr(r, "valid", True) and r.iv > 0]
     recs = valid_recs
-
-    # Partition 0DTE (or nearest expiry) vs <= 14DTE
-    recs_14 = [r for r in recs if r.dte <= 14]
-    if not recs_14:
-        recs_14 = recs
-    recs_0 = [r for r in recs_14 if r.dte == 0]
-    if not recs_0 and recs_14:
-        min_dte = min(r.dte for r in recs_14)
-        recs_0 = [r for r in recs_14 if r.dte == min_dte]
+    chain_healthy = total_contracts_raw > 0 and (len(recs) / total_contracts_raw) >= 0.80
 
     now_utc = datetime.now(timezone.utc)
     cal = service.get_calendar(now_utc)
+    try:
+        econ_events = get_history_db().get_macro_events()
+    except Exception:
+        econ_events = []
+    mex_rules = mex_time_rules(now_utc, economic_events=econ_events)
+
+    # Partition 0DTE (disabled after 18h BRT in live mode) vs <= 14DTE vs Geral OI
+    recs_14 = [r for r in recs if r.dte <= 14]
+    if not recs_14:
+        recs_14 = recs
+    if mex_rules["disable_0dte"] and not config.is_demo():
+        recs_0 = recs_14
+    else:
+        recs_0 = [r for r in recs_14 if r.dte == 0]
+        if not recs_0 and recs_14:
+            min_dte = min(r.dte for r in recs_14)
+            recs_0 = [r for r in recs_14 if r.dte == min_dte]
+
     # Use r = 0, q = 0 matching LiveMap (gexlab/engine/gex.py Model v1.1) so walls, flip & GEX agree 1:1
     r_rate = 0.0
     q_yield = 0.0
@@ -261,6 +277,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     K0, T0, sig0, oi0, vol0, ic0 = _to_arrays(recs_0)
     K14, T14, sig14, oi14, vol14, ic14 = _to_arrays(recs_14)
+    K_all, T_all, sig_all, oi_all, vol_all, ic_all = _to_arrays(recs)
 
     uniq_strikes = np.unique(K0) if K0.size > 1 else np.unique(K14)
     strike_step = float(np.median(np.diff(uniq_strikes))) if uniq_strikes.size > 1 else 1.0
@@ -268,6 +285,8 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
 
     exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol, wall_spot=wall_spot)
     exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol, wall_spot=wall_spot)
+    exp_all = compute_exposures(spot, K_all, T_all, sig_all, oi_all, ic_all, r=r_rate, q=q_yield, volume=None, alpha_vol=0.0, wall_spot=wall_spot)
+    exp_vol = compute_exposures(spot, K14, T14, sig14, np.zeros_like(oi14), ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=1.0, wall_spot=wall_spot)
 
     fz0 = compute_flip_zone(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol, band=0.10, grid_points=200)
     fz14 = compute_flip_zone(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol, band=0.10, grid_points=200)
@@ -283,6 +302,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         exp0,
         exp14,
         raw_flip,
+        allow_lock=chain_healthy,
     )
     cw0_native = locked_lv["cw_0dte"]
     pw0_native = locked_lv["pw_0dte"]
@@ -307,12 +327,21 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         iv_atm = atm_rec_p.iv
     else:
         iv_atm = 0.0
+    has_valid_straddle = bool(
+        atm_rec_c and atm_rec_p
+        and atm_rec_c.bid > 0 and atm_rec_c.ask > 0
+        and atm_rec_p.bid > 0 and atm_rec_p.ask > 0
+    )
     c_mid = _opt_mid(atm_rec_c, spot)
     p_mid = _opt_mid(atm_rec_p, spot)
 
     sess_high = max((b["h"] for b in sess_bars), default=spot)
     sess_low = min((b["l"] for b in sess_bars), default=spot)
-    em_native = compute_expected_move(spot, c_mid, p_mid, iv_atm, session_high=sess_high, session_low=sess_low)
+    em_native = compute_expected_move(
+        spot, c_mid, p_mid, iv_atm,
+        session_high=sess_high, session_low=sess_low,
+        has_valid_straddle=has_valid_straddle,
+    )
     em_08_d = float(_dp(em_native["em_08"]))
     sigma_day_d = max(float(_dp(em_native["sigma_day"])), 0.05)
     straddle_d = float(_dp(em_native["straddle"]))
@@ -321,6 +350,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     pw0_d = _px(pw0_native)
     cw14_d = _px(cw14_native)
     pw14_d = _px(pw14_native)
+    cw_geral_d = _px(exp_all.call_wall)
+    pw_geral_d = _px(exp_all.put_wall)
+    cw_vol_d = _px(exp_vol.call_wall) if np.any(vol14 > 0) else None
+    pw_vol_d = _px(exp_vol.put_wall) if np.any(vol14 > 0) else None
     flip_d = _px(flip)
     flip_zone_low_d = _px(fz_active["zone_low"])
     flip_zone_high_d = _px(fz_active["zone_high"])
@@ -342,7 +375,7 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "pw_14d": round(pw14_native, 2) if pw14_native is not None else None,
         "net_gex": round(exp0.total_net_gex, 2),
     }
-    SNAPSHOTS.update_live(tk, native_snap)
+    SNAPSHOTS.update_live(tk, native_snap, allow_freeze=chain_healthy)
     pub_snap = SNAPSHOTS.get_published(tk) or native_snap
     raw_cmp = SNAPSHOTS.compare(tk)
     comparison = []
@@ -363,16 +396,20 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     else:
         vwap = display_spot
 
-    # Key Zones
+    # Key Zones (4 wall layers + confluence + 3-state wall evaluation)
     cand_levels = {
         "CW 14d": cw14_d,
         "CW 0DTE": cw0_d,
+        "CW Geral": cw_geral_d,
+        "CW Vol": cw_vol_d,
         "G+": gp_d,
         "Gamma Flip": flip_d,
         "Max Pain": mp0_d,
         "G-": gm_d,
         "PW 0DTE": pw0_d,
         "PW 14d": pw14_d,
+        "PW Geral": pw_geral_d,
+        "PW Vol": pw_vol_d,
         "EM +0.8σ": round(display_spot + em_08_d, 2),
         "EM -0.8σ": round(display_spot - em_08_d, 2),
         "Abertura": float(_px(open_px)),
@@ -380,12 +417,18 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         "Máx. Overnight": float(_px(ov_hi)),
         "Mín. Overnight": float(_px(ov_lo)),
     }
+    closed_sess = sess_bars[:-1] if len(sess_bars) > 1 else sess_bars
+    closed_sess_px = [
+        {"h": float(_px(b["h"])), "l": float(_px(b["l"])), "c": float(_px(b["c"]))}
+        for b in closed_sess[-20:]
+    ]
     zones = cluster_key_zones(
         cand_levels,
         display_spot,
         sigma_day_d,
         session_low=float(_px(sess_low)),
         session_high=float(_px(sess_high)),
+        closed_bars=closed_sess_px,
     )
 
     # Breadth & Risk-on / Risk-off
@@ -504,14 +547,23 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         except Exception:
             _base_step_min = 5.0
 
+    macro_profile = "gold" if tk == "GLD" else "nasdaq"
     macro_1m = _slice_macro_horizon(macro_hist, 1, min_pts=2)
     macro_5m = _slice_macro_horizon(macro_hist, 5, min_pts=2)
     macro_15m = _slice_macro_horizon(macro_hist, 15, min_pts=3)
     macro_d1 = {k: [float(p["value"]) for p in v[-288:]] for k, v in macro_hist.items()}
-    roro_1m = compute_roro_score(macro_1m, macro_d1, horizon_step_ratio=1.0 / _base_step_min, cov_history_ts=macro_hist)
-    roro_5m = compute_roro_score(macro_5m, macro_d1, horizon_step_ratio=5.0 / _base_step_min, cov_history_ts=macro_hist)
-    roro = compute_roro_score(macro_15m, macro_d1, horizon_step_ratio=15.0 / _base_step_min, cov_history_ts=macro_hist)
-    synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="SPX")
+    roro_1m = compute_roro_score(macro_1m, macro_d1, horizon_step_ratio=1.0 / _base_step_min, cov_history_ts=macro_hist, profile=macro_profile)
+    roro_5m = compute_roro_score(macro_5m, macro_d1, horizon_step_ratio=5.0 / _base_step_min, cov_history_ts=macro_hist, profile=macro_profile)
+    roro = compute_roro_score(
+        macro_15m,
+        macro_d1,
+        horizon_step_ratio=15.0 / _base_step_min,
+        cov_history_ts=macro_hist,
+        profile=macro_profile,
+        prev_score=_LAST_RORO_SCORE.get(tk),
+    )
+    _LAST_RORO_SCORE[tk] = int(roro["score"])
+    synthetic_macro = compute_synthetic_macro_analytics(macro_d1, benchmark_key="DXY" if macro_profile == "gold" else "SPX")
 
     def _macro_pct_ago(raw_pts: list[dict], minutes: float) -> float:
         if len(raw_pts) < 2:
@@ -837,7 +889,11 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     else:
         for sec_name, sec_cfg in st.cfg.get("secondary_assets", {}).items():
             if sec_cfg["etf"] == tk:
-                unit_transforms[sec_name] = {"scale": float(sec_cfg["ratio"]), "offset": 0.0, "tick_step": 0.01}
+                if sec_name == "XAU" and st.spots.get("XAU") and spot > 0:
+                    r_sec = float(st.spots["XAU"]) / spot
+                else:
+                    r_sec = float(sec_cfg["ratio"])
+                unit_transforms[sec_name] = {"scale": r_sec, "offset": 0.0, "tick_step": 0.01}
 
     vix_pts = macro_hist.get("VIX") or []
     vix_last = round(float(vix_pts[-1]["value"]), 2) if (vix_pts and vix_pts[-1].get("value") is not None) else None
@@ -937,11 +993,36 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "g_minus": gm_d,
             "pw_0dte": pw0_d,
             "pw_14d": pw14_d,
+            "cw_geral": cw_geral_d,
+            "pw_geral": pw_geral_d,
+            "cw_vol": cw_vol_d,
+            "pw_vol": pw_vol_d,
             "qqq_spot": round(qqq_spot, 2),
             "ndx_spot": round(ndx_spot, 2),
             "spy_spot": round(spy_spot, 2),
             "spx_spot": round(spx_spot, 2),
             "ratio_nq_chain": ratio_nq,
+        },
+        "mex_execution": {
+            "brt_time": mex_rules["brt_time"],
+            "disable_0dte": mex_rules["disable_0dte"],
+            "window_blocked": mex_rules["window_blocked"],
+            "news_blocked": mex_rules["news_blocked"],
+            "active_news": mex_rules["active_news"],
+            "blocked_reasons": mex_rules["blocked_reasons"],
+            "macro_profile": macro_profile,
+            "macro_confirmed": roro["regime"] != "Neutro",
+            "exit_on_macro_flip": bool(roro.get("regime_transition") or abs(int(roro.get("score_delta", 0))) >= 12),
+            "active_wall_state": (
+                zones["NO_PRECO"][0]["wall_state"]
+                if zones["NO_PRECO"]
+                else (
+                    zones["ACIMA"][0]["wall_state"]
+                    if zones["ACIMA"] and zones["ACIMA"][0]["wall_state"] != "intacta"
+                    else (zones["ABAIXO"][0]["wall_state"] if zones["ABAIXO"] else "intacta")
+                )
+            ),
+            "em_source": em_native.get("em_source", "straddle"),
         },
         "day_map": {
             "open": open_d,
@@ -1208,6 +1289,8 @@ async def dashboard_ws(websocket: WebSocket):
     positions = websocket.query_params.get("positions", "oi")
     last_sig: tuple | None = None
     last_sent_at = 0.0
+    sent_full = False
+    last_bar_count = 0
     try:
         while True:
             st = WORKER.state
@@ -1227,6 +1310,14 @@ async def dashboard_ws(websocket: WebSocket):
             if cur_sig != last_sig or (now_m - last_sent_at) >= 1.5:
                 try:
                     payload = await asyncio.to_thread(_build_dashboard_state, ticker=ticker, unit=unit, positions=positions)
+                    bars_all = payload.get("candles_m1") or []
+                    cur_count = len(bars_all)
+                    if sent_full and cur_count >= last_bar_count and (cur_count - last_bar_count) <= 3:
+                        payload["candles_m1_delta"] = bars_all[-2:]
+                        payload["candles_m1"] = None
+                    else:
+                        sent_full = True
+                    last_bar_count = cur_count
                     await websocket.send_text(json.dumps(payload))
                     last_sig = cur_sig
                     last_sent_at = now_m

@@ -399,20 +399,37 @@ def compute_roro_score(
     horizon_step_ratio: float | None = None,
     lam: float = 0.94,
     cov_history_ts: Mapping[str, Sequence[Mapping]] | None = None,
+    profile: str = "nasdaq",
+    prev_score: int | None = None,
 ) -> dict:
-    """Compute Risk-on / Risk-off score (-10..+10) using real cross-asset quant estimators:
+    """Compute Risk-on / Risk-off score (-100..+100) using real cross-asset quant estimators:
       - Log-returns standardized by EWMA volatility (RiskMetrics lambda=0.94)
-      - Empirical EWMA Beta & Pearson correlation vs SPX (aligned on active 5m timestamps when provided)
+      - Empirical EWMA Beta & Pearson correlation vs benchmark (SPX for Nasdaq, DXY for Gold)
       - PCA Absorption Ratio (share of total variance explained by PC1) as regime-coupling filter
       - Mahalanobis Turbulence index for cross-asset covariance anomaly detection
+      - Separate asset profiles ('nasdaq' vs 'gold') and temporal transition derivative
     """
-    specs = [
-        ("SPX", "S&P 500", 1),
-        ("VIX", "VIX", -1),
-        ("USDJPY", "USD/JPY", 1),
-        ("US10", "T-Note 10Y", -1),
-        ("DXY", "DXY", -1),
-    ]
+    prof = (profile or "nasdaq").strip().lower()
+    if prof == "gold":
+        specs = [
+            ("US10", "T-Note 10Y", -1),
+            ("US02", "T-Note 2Y", -1),
+            ("DXY", "DXY", -1),
+            ("USDJPY", "USD/JPY", -1),
+            ("VIX", "VIX", 1),
+        ]
+        bench_key = "DXY"
+    else:
+        prof = "nasdaq"
+        specs = [
+            ("SPX", "S&P 500", 1),
+            ("VIX", "VIX", -1),
+            ("USDJPY", "USD/JPY", 1),
+            ("US10", "T-Note 10Y", -1),
+            ("US02", "T-Note 2Y", -1),
+            ("DXY", "DXY", -1),
+        ]
+        bench_key = "SPX"
     spec_keys = [k for k, _, _ in specs]
 
     d1_rets: dict[str, np.ndarray] = {}
@@ -421,7 +438,7 @@ def compute_roro_score(
         if len(pts) >= 2:
             d1_rets[key] = log_returns(pts)
 
-    bench_rets = d1_rets.get("SPX", np.array([], dtype=float))
+    bench_rets = d1_rets.get(bench_key, np.array([], dtype=float))
 
     ts_matrix_rets: dict[str, np.ndarray] = {}
     ts_pair_vs_spx: dict[str, tuple[np.ndarray, np.ndarray]] = {}
@@ -455,7 +472,7 @@ def compute_roro_score(
         turbulence = float(max(0.0, (latest_dev.T @ inv_cov @ latest_dev) / len(aligned_keys)))
 
     ar_scale = float(np.clip((absorption_ratio - 0.22) / 0.33, 0.50, 1.10)) if min_aligned >= 15 else 1.0
-    scale_pts = 7.5 * ar_scale
+    scale_pts = (36.0 / max(len(specs), 1)) * ar_scale
 
     contributions = []
     sum_15m = 0.0
@@ -465,13 +482,13 @@ def compute_roro_score(
         p_d1 = list(macro_series_d1.get(key, []))
         r_a = d1_rets.get(key, np.array([], dtype=float))
 
-        if key in ts_pair_vs_spx:
+        if prof == "nasdaq" and key in ts_pair_vs_spx:
             ra_cov, rm_cov = ts_pair_vs_spx[key]
             sig_a, beta, corr = _ewma_beta_stats(ra_cov, rm_cov, lam=lam)
             n_eff = ra_cov.size
-            if key == "SPX":
+            if key == bench_key:
                 beta, corr = 1.0, 1.0
-        elif key == "SPX":
+        elif key == bench_key:
             sig_a, _, _ = _ewma_beta_stats(r_a, r_a, lam=lam)
             beta, corr = 1.0, 1.0
             n_eff = r_a.size
@@ -499,20 +516,18 @@ def compute_roro_score(
             pct_d1 = 0.0
             z_d1 = 0.0
 
-        # Empirical Beta orientation + correlation weighting when sample is sufficient.
-        # SPX (+1) and VIX (-1) have hard structural signs; DXY, US10, USDJPY adapt only with statistically significant correlation.
-        if key == "SPX":
-            eff_sign = 1
+        if key == bench_key:
+            eff_sign = prior_sign
             weight = 1.0
         elif key == "VIX":
-            eff_sign = -1
+            eff_sign = prior_sign
             weight = float(np.clip(abs(corr) / 0.35, 0.45, 1.35)) if n_eff >= 15 else 1.0
-        elif n_eff >= 30 and abs(corr) >= 0.30:
+        elif prof == "nasdaq" and n_eff >= 30 and abs(corr) >= 0.30:
             eff_sign = 1 if beta >= 0 else -1
             weight = float(np.clip(abs(corr) / 0.35, 0.35, 1.35))
         elif n_eff >= 15:
             eff_sign = prior_sign
-            weight = float(np.clip(abs(corr) / 0.35, 0.25, 1.25))
+            weight = float(np.clip(abs(corr) / 0.35, 0.35, 1.25))
         else:
             eff_sign = prior_sign
             weight = 1.0
@@ -546,18 +561,28 @@ def compute_roro_score(
     else:
         direction = "estável"
 
-    if total <= -15:
-        regime = "Risk-off"
-    elif total >= 15:
-        regime = "Risk-on"
-    else:
-        regime = "Neutro"
+    def _reg(sc: int) -> str:
+        if sc <= -15:
+            return "Risk-off"
+        if sc >= 15:
+            return "Risk-on"
+        return "Neutro"
+
+    regime = _reg(total)
+    score_delta = (total - int(prev_score)) if prev_score is not None else (score_15m - score_d1)
+    velocity = round(score_delta / 15.0, 2) if prev_score is None else float(score_delta)
+    prev_regime = _reg(int(prev_score)) if prev_score is not None else None
+    regime_transition = f"{prev_regime} -> {regime}" if (prev_regime is not None and prev_regime != regime) else None
 
     return {
         "score": total,
         "score_15m": score_15m,
         "score_d1": score_d1,
+        "score_delta": score_delta,
+        "velocity": velocity,
         "direction": direction,
+        "regime_transition": regime_transition,
+        "profile": prof,
         "min_score": -100,
         "max_score": 100,
         "regime": regime,

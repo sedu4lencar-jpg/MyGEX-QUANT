@@ -549,13 +549,22 @@ def compute_expected_move(
     iv_atm: float,
     session_high: float | None = None,
     session_low: float | None = None,
+    *,
+    has_valid_straddle: bool = True,
 ) -> dict:
-    """Compute 0DTE Straddle Expected Move (0.8 sigma), daily 1-sigma in points,
-    and percentage of EM already covered in the current session.
+    """Compute 0DTE Straddle Expected Move (0.8 sigma) or IV-ATM fallback when quotes are missing,
+    daily 1-sigma in points, and percentage of EM already covered in the current session.
     """
-    straddle = max(float(call_atm_price) + float(put_atm_price), 0.0)
-    em_08 = 0.80 * straddle
     sigma_day = float(spot) * (float(iv_atm) / SQRT_252) if spot > 0 and iv_atm > 0 else 0.0
+    raw_straddle = max(float(call_atm_price) + float(put_atm_price), 0.0)
+    if has_valid_straddle and raw_straddle > 0.0:
+        straddle = raw_straddle
+        em_08 = 0.80 * straddle
+        em_source = "straddle"
+    else:
+        straddle = round(0.79788456 * sigma_day, 4) if sigma_day > 0 else raw_straddle
+        em_08 = 0.80 * sigma_day if sigma_day > 0 else 0.80 * raw_straddle
+        em_source = "iv_atm"
     if session_high is not None and session_low is not None and em_08 > 0:
         em_covered_pct = ((session_high - session_low) / (2.0 * em_08)) * 100.0
     else:
@@ -565,6 +574,7 @@ def compute_expected_move(
         "em_08": round(em_08, 2),
         "sigma_day": round(sigma_day, 2),
         "em_covered_pct": round(em_covered_pct, 2),
+        "em_source": em_source,
     }
 
 

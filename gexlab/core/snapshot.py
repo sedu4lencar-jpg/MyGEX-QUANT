@@ -23,7 +23,13 @@ class SnapshotManager:
         self._last_auto_tag: dict[str, str] = {}
         self._persist = persist
 
-    def update_live(self, ticker: str, payload: dict, now: datetime | None = None) -> None:
+    def update_live(
+        self,
+        ticker: str,
+        payload: dict,
+        now: datetime | None = None,
+        allow_freeze: bool = True,
+    ) -> None:
         t = ticker.upper()
         use_db = self._persist and now is None and not __import__("os").getenv("GEXLAB_DEMO", "0") == "1"
         now_dt = now or datetime.now(BRT)
@@ -43,6 +49,8 @@ class SnapshotManager:
         saved_to_db: dict | None = None
         with self._lock:
             self._live[t] = copy.deepcopy(payload)
+            if not allow_freeze:
+                return
             # Auto-freeze at 08:40 BRT (preview) and 11:25 BRT (official)
             tag = None
             if now_brt.time() >= OFFICIAL_FREEZE_BRT:

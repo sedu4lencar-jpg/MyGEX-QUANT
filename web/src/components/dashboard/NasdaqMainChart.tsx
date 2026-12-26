@@ -365,19 +365,46 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     };
   }, []);
 
+  const prevChartKeyRef = useRef<string>("");
+  const prevBarsLenRef = useRef<number>(0);
+
   useEffect(() => {
     const series = seriesRef.current;
     const chart = chartRef.current;
     if (!series || !chart) return;
-    series.setData(
-      allBars.map((b) => ({
-        time: b.time as UTCTimestamp,
-        open: b.open,
-        high: b.high,
-        low: b.low,
-        close: b.close,
-      }))
-    );
+
+    const chartKey = `${state.ticker}:${state.unit}`;
+    const canIncremental =
+      prevChartKeyRef.current === chartKey &&
+      prevBarsLenRef.current > 0 &&
+      allBars.length >= prevBarsLenRef.current &&
+      allBars.length - prevBarsLenRef.current <= 2;
+
+    if (canIncremental) {
+      const startIdx = Math.max(0, prevBarsLenRef.current - 1);
+      for (let i = startIdx; i < allBars.length; i += 1) {
+        const b = allBars[i];
+        series.update({
+          time: b.time as UTCTimestamp,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+        });
+      }
+    } else {
+      series.setData(
+        allBars.map((b) => ({
+          time: b.time as UTCTimestamp,
+          open: b.open,
+          high: b.high,
+          low: b.low,
+          close: b.close,
+        }))
+      );
+    }
+    prevChartKeyRef.current = chartKey;
+    prevBarsLenRef.current = allBars.length;
 
     const cw = containerRef.current?.clientWidth ?? 0;
     const fitKey = `${state.ticker}:${state.unit}:${allBars.length >= 10 ? "full" : "thin"}`;
@@ -544,9 +571,11 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   const anchorLabel = profileAnchor === "open" ? "Abertura" : profileAnchor === "live" ? "Preço" : "Direita";
 
   const { axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight } = overlayLayout;
-  const leftAvail = Math.max(40, axisX - 16);
-  const rightAvail = Math.max(40, plotWidth - axisX - 16);
-  const halfSpan = Math.min(130, leftAvail, rightAvail);
+  const leftAvail = Math.max(48, axisX - 12);
+  const rightAvail = Math.max(48, plotWidth - axisX - 12);
+  const halfSpan = Math.max(leftAvail, rightAvail);
+  const leftSpan = leftAvail;
+  const rightSpan = rightAvail;
   const maxShare = maxAbsGex / totalGrossGex;
   const scaleTicks = [-1, -0.5, 0, 0.5, 1];
 
@@ -726,8 +755,8 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
               const yTop = g.y - barHeight / 2;
 
               if (profileMode === "calls_puts") {
-                const wPut = Math.abs(g.put_gex) > 0 ? Math.max(2, (Math.abs(g.put_gex) / maxAbsGex) * halfSpan) : 0;
-                const wCall = Math.abs(g.call_gex) > 0 ? Math.max(2, (Math.abs(g.call_gex) / maxAbsGex) * halfSpan) : 0;
+                const wPut = Math.abs(g.put_gex) > 0 ? Math.max(2, Math.pow(Math.abs(g.put_gex) / maxAbsGex, 0.72) * leftSpan) : 0;
+                const wCall = Math.abs(g.call_gex) > 0 ? Math.max(2, Math.pow(Math.abs(g.call_gex) / maxAbsGex, 0.72) * rightSpan) : 0;
                 return (
                   <g key={g.strike}>
                     {wPut > 0 && (
@@ -758,8 +787,8 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
                 );
               }
 
-              const wNet = Math.max(2, (Math.abs(g.net_gex) / maxAbsGex) * halfSpan);
               const pos = g.net_gex >= 0;
+              const wNet = Math.max(2, Math.pow(Math.abs(g.net_gex) / maxAbsGex, 0.72) * (pos ? rightSpan : leftSpan));
               return (
                 <rect
                   key={g.strike}

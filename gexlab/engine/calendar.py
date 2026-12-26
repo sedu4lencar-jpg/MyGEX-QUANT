@@ -222,3 +222,62 @@ def iso_z(dt: datetime | None) -> str | None:
     if dt is None:
         return None
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+BRT = ZoneInfo("America/Sao_Paulo")
+
+
+def mex_time_rules(
+    now_utc: datetime,
+    economic_events: list[dict] | None = None,
+    block_minutes: int = 5,
+    cutoff_0dte_hour_brt: int = 18,
+) -> dict:
+    """Evaluate MEX Protocol time/session filters in BRT:
+    - Disable 0DTE weight at/after 18:00 BRT (post-close / overnight)
+    - Flag critical open/transition windows: 11:30 BRT (NY open), 21:00 BRT (Tokyo), 22:00 BRT (China/HK)
+    - Flag low-liquidity afternoon window: 16:30-18:00 BRT
+    - Block +/- block_minutes around high-impact economic news events
+    """
+    brt = now_utc.astimezone(BRT)
+    mins = brt.hour * 60 + brt.minute
+    disable_0dte = brt.hour >= cutoff_0dte_hour_brt
+
+    blocked_reasons: list[str] = []
+    if 11 * 60 + 25 <= mins <= 11 * 60 + 40:
+        blocked_reasons.append("Abertura NY (11h30 BRT)")
+    if 20 * 60 + 55 <= mins <= 21 * 60 + 10:
+        blocked_reasons.append("Abertura Ásia (21h00 BRT)")
+    if 21 * 60 + 55 <= mins <= 22 * 60 + 10:
+        blocked_reasons.append("Abertura China/HK (22h00 BRT)")
+    if 16 * 60 + 30 <= mins < 18 * 60:
+        blocked_reasons.append("Baixa liquidez da tarde (16h30–18h00 BRT)")
+
+    news_blocked = False
+    active_news: str | None = None
+    now_ts = now_utc.timestamp()
+    for ev in economic_events or []:
+        if str(ev.get("impact", "high")).lower() != "high":
+            continue
+        raw_ts = ev.get("ts_utc") or ev.get("ts")
+        if not raw_ts:
+            continue
+        try:
+            ev_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00")).timestamp()
+            if abs(now_ts - ev_ts) <= block_minutes * 60.0:
+                news_blocked = True
+                active_news = str(ev.get("title") or ev.get("event") or "Notícia de alto impacto")
+                blocked_reasons.append(f"Notícia: {active_news}")
+                break
+        except Exception:
+            continue
+
+    return {
+        "brt_time": brt.strftime("%H:%M"),
+        "disable_0dte": disable_0dte,
+        "window_blocked": bool(blocked_reasons),
+        "news_blocked": news_blocked,
+        "active_news": active_news,
+        "blocked_reasons": blocked_reasons,
+    }
+

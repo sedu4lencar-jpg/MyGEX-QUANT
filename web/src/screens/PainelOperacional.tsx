@@ -117,7 +117,7 @@ const PRESET_LAYOUTS: Record<Exclude<PresetId, "custom">, {
 }> = {
   completo: {
     hidden: [],
-    showLiveMap: true,
+    showLiveMap: false,
     showKpiRibbon: true,
     layout: DEFAULT_LAYOUT,
   },
@@ -328,7 +328,20 @@ export default function PainelOperacional({
         ws.onmessage = (ev) => {
           try {
             const nextState = JSON.parse(ev.data) as DashboardState;
-            setState(nextState);
+            setState((prev) => {
+              if (!nextState.candles_m1 && nextState.candles_m1_delta && prev?.candles_m1) {
+                const merged = [...prev.candles_m1];
+                for (const db of nextState.candles_m1_delta) {
+                  if (merged.length && merged[merged.length - 1].time === db.time) {
+                    merged[merged.length - 1] = db;
+                  } else if (!merged.length || db.time > merged[merged.length - 1].time) {
+                    merged.push(db);
+                  }
+                }
+                return { ...nextState, candles_m1: merged };
+              }
+              return nextState;
+            });
           } catch {
             /* ignore malformed frame */
           }
@@ -436,9 +449,14 @@ export default function PainelOperacional({
 
   const panelStates = useMemo(() => {
     if (!state) return null;
+    const byUnit: Record<string, DashboardState> = {};
     const cache: Record<string, DashboardState> = {};
     for (const key of PANEL_UNIT_KEYS) {
-      cache[key] = convertDashboardState(state, getPanelUnit(key));
+      const u = getPanelUnit(key);
+      if (!byUnit[u]) {
+        byUnit[u] = convertDashboardState(state, u);
+      }
+      cache[key] = byUnit[u];
     }
     return cache;
   }, [state, getPanelUnit]);
@@ -661,6 +679,48 @@ export default function PainelOperacional({
                     ? `Confiável · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`
                     : `Atenção (${dq.warnings.length}) · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`}
                 </span>
+              );
+            })()}
+            {panelStates?.beyond_gex?.mex_execution && (() => {
+              const mx = panelStates.beyond_gex.mex_execution;
+              const wallMap: Record<string, string> = {
+                rejeicao: "Rejeição",
+                rompimento: "Rompimento",
+                aceitacao: "Aceitação",
+                testando: "Testando",
+                intacta: "Intacta",
+              };
+              const wallLbl = wallMap[mx.active_wall_state] ?? mx.active_wall_state;
+              return (
+                <>
+                  <span
+                    className="op-pill"
+                    style={{ cursor: "default", borderColor: "rgba(56, 189, 248, 0.35)", color: "#38bdf8" }}
+                    title={`Perfil macro: ${mx.macro_profile.toUpperCase()} · EM via ${mx.em_source}${mx.disable_0dte ? " · 0DTE desativado (>18h BRT)" : ""}`}
+                  >
+                    Wall: {wallLbl}
+                  </span>
+                  <span
+                    className="op-pill"
+                    style={{
+                      cursor: "default",
+                      borderColor: mx.window_blocked ? "rgba(245, 185, 66, 0.45)" : "rgba(0, 212, 166, 0.3)",
+                      color: mx.window_blocked ? "var(--op-amber, #f5b942)" : "var(--op-green, #00d4a6)",
+                    }}
+                    title={mx.blocked_reasons.length ? mx.blocked_reasons.join(" · ") : `Horário BRT ${mx.brt_time} liberado`}
+                  >
+                    {mx.window_blocked ? `Pausa (${mx.blocked_reasons[0]})` : `Janela OK (${mx.brt_time})`}
+                  </span>
+                  {mx.exit_on_macro_flip && (
+                    <span
+                      className="op-pill"
+                      style={{ cursor: "default", borderColor: "rgba(239, 68, 68, 0.55)", color: "#ef4444", fontWeight: 700 }}
+                      title="Gestão ativa MEX: tese macro inverteu ou acelerou contra"
+                    >
+                      SAÍDA: Macro inverteu
+                    </span>
+                  )}
+                </>
               );
             })()}
           </div>
