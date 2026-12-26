@@ -768,7 +768,10 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, gap: 8, flexWrap: "wrap" }}>
         <div className="op-toolbar-group">
-          {(["GEX", "Ao vivo", "Sessão"] as const).map((p) => (
+          <span className="op-muted" style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: "0.05em" }}>
+            NÍVEIS:
+          </span>
+          {(["★ Zonas-chave", "GEX", "Ao vivo", "EM", "σ", "Sessão", "GexDash"] as const).map((p) => (
             <button
               key={p}
               type="button"
@@ -798,6 +801,9 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
               </button>
             </>
           )}
+          <span className="op-tabular op-muted" style={{ fontSize: 9.5, marginLeft: 4 }}>
+            mapa {state.published_label || "—"} BRT
+          </span>
         </div>
         {hoverInfo && (
           <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", color: "#9fb0c7" }}>
