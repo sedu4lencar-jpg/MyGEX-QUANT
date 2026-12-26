@@ -608,9 +608,28 @@ export default function PainelOperacional({
         />
       )}
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            {!visibility.showLiveMap && onTicker && (
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6, marginBottom: 6 }}>
+          {customizing && (
+            <button
+              type="button"
+              className="op-btn"
+              onClick={() => applyPreset("completo")}
+            >
+              Resetar
+            </button>
+          )}
+          <button
+            type="button"
+            className={`op-btn ${customizing ? "active" : ""}`}
+            onClick={() => setCustomizing((c) => !c)}
+          >
+            {customizing ? "Salvar layout" : "Personalizar layout"}
+          </button>
+        </div>
+
+        {customizing && (
+          <div className="op-custom-bar">
+            {onTicker && (
               <>
                 <span className="op-muted" style={{ fontSize: 11 }}>Ativo:</span>
                 {(["SPY", "QQQ", "SPX", "NDX"] as const).map((tk) => (
@@ -627,7 +646,7 @@ export default function PainelOperacional({
             )}
             {unitOptions.length > 1 && (
               <>
-                <span className="op-muted" style={{ fontSize: 11, marginLeft: !visibility.showLiveMap ? 6 : 0 }}>Unidade:</span>
+                <span className="op-muted" style={{ fontSize: 11, marginLeft: 6 }}>Unidade:</span>
                 {unitOptions.map((u) => (
                   <button
                     key={u}
@@ -640,12 +659,11 @@ export default function PainelOperacional({
                 ))}
               </>
             )}
-            <span className="op-muted" style={{ fontSize: 11, marginLeft: 8 }}>Base Walls:</span>
+            <span className="op-muted" style={{ fontSize: 11, marginLeft: 6 }}>Base Walls:</span>
             <button
               type="button"
               className={`op-pill ${positions === "oi_vol" ? "active" : ""}`}
               onClick={() => setPositions("oi_vol")}
-              title="Open Interest + Volume intradiário (0DTE / fluxo institucional)"
             >
               OI + Vol
             </button>
@@ -653,79 +671,10 @@ export default function PainelOperacional({
               type="button"
               className={`op-pill ${positions === "oi" ? "active" : ""}`}
               onClick={() => setPositions("oi")}
-              title="Apenas Open Interest oficial do fechamento anterior"
             >
               OI
             </button>
-            {panelStates?.beyond_gex?.data_quality && (() => {
-              const dq = panelStates.beyond_gex.data_quality;
-              const ok = dq.status === "ok";
-              return (
-                <span
-                  className="op-pill"
-                  style={{
-                    cursor: "default",
-                    marginLeft: 4,
-                    borderColor: ok ? "rgba(0, 212, 166, 0.35)" : "rgba(245, 185, 66, 0.45)",
-                    color: ok ? "var(--op-green, #00d4a6)" : "var(--op-amber, #f5b942)",
-                  }}
-                  title={
-                    dq.warnings.length
-                      ? dq.warnings.join(" · ")
-                      : `Cadeia válida: ${dq.valid_contracts}/${dq.total_contracts}`
-                  }
-                >
-                  {ok
-                    ? `Confiável · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`
-                    : `Atenção (${dq.warnings.length}) · ${dq.valid_pct.toFixed(0)}% cadeia (${dq.valid_contracts})`}
-                </span>
-              );
-            })()}
-            {panelStates?.beyond_gex?.mex_execution && (() => {
-              const mx = panelStates.beyond_gex.mex_execution;
-              const wallMap: Record<string, string> = {
-                rejeicao: "Rejeição",
-                rompimento: "Rompimento",
-                aceitacao: "Aceitação",
-                testando: "Testando",
-                intacta: "Intacta",
-              };
-              const wallLbl = wallMap[mx.active_wall_state] ?? mx.active_wall_state;
-              return (
-                <>
-                  <span
-                    className="op-pill"
-                    style={{ cursor: "default", borderColor: "rgba(56, 189, 248, 0.35)", color: "#38bdf8" }}
-                    title={`Perfil macro: ${mx.macro_profile.toUpperCase()} · EM via ${mx.em_source}${mx.disable_0dte ? " · 0DTE desativado (>18h BRT)" : ""}`}
-                  >
-                    Wall: {wallLbl}
-                  </span>
-                  <span
-                    className="op-pill"
-                    style={{
-                      cursor: "default",
-                      borderColor: mx.window_blocked ? "rgba(245, 185, 66, 0.45)" : "rgba(0, 212, 166, 0.3)",
-                      color: mx.window_blocked ? "var(--op-amber, #f5b942)" : "var(--op-green, #00d4a6)",
-                    }}
-                    title={mx.blocked_reasons.length ? mx.blocked_reasons.join(" · ") : `Horário BRT ${mx.brt_time} liberado`}
-                  >
-                    {mx.window_blocked ? `Pausa (${mx.blocked_reasons[0]})` : `Janela OK (${mx.brt_time})`}
-                  </span>
-                  {mx.exit_on_macro_flip && (
-                    <span
-                      className="op-pill"
-                      style={{ cursor: "default", borderColor: "rgba(239, 68, 68, 0.55)", color: "#ef4444", fontWeight: 700 }}
-                      title="Gestão ativa MEX: tese macro inverteu ou acelerou contra"
-                    >
-                      SAÍDA: Macro inverteu
-                    </span>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-            <span className="op-muted" style={{ fontSize: 11 }}>Visão:</span>
+            <span className="op-muted" style={{ fontSize: 11, marginLeft: 6 }}>Visão:</span>
             {(
               [
                 ["completo", "Completo"],
@@ -742,28 +691,7 @@ export default function PainelOperacional({
                 {label}
               </button>
             ))}
-            <button
-              type="button"
-              className={`op-btn ${customizing ? "active" : ""}`}
-              onClick={() => setCustomizing((c) => !c)}
-            >
-              {customizing ? "Salvar layout" : "Personalizar layout"}
-            </button>
-            {customizing && (
-              <button
-                type="button"
-                className="op-btn"
-                onClick={() => applyPreset("completo")}
-              >
-                Resetar
-              </button>
-            )}
-          </div>
-        </div>
-
-        {customizing && (
-          <div className="op-custom-bar">
-            <span className="op-muted" style={{ fontSize: 11, fontWeight: 600 }}>Painéis ativos (arraste por ⋮⋮ e redimensione pelo canto):</span>
+            <span className="op-muted" style={{ fontSize: 11, fontWeight: 600, marginLeft: 6 }}>Painéis:</span>
             <button
               type="button"
               className={`op-pill ${visibility.showLiveMap ? "active" : ""}`}

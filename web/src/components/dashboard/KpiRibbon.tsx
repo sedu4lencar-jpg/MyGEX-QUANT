@@ -20,7 +20,7 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
     kpis.tech_leadership_pp >= 0.25
       ? "tech liderando o movimento"
       : kpis.tech_leadership_pp <= -0.25
-      ? "tech atrasada vs SPX"
+      ? "tech atrasando"
       : "sem liderança clara · ↗ tech recuperando";
   const decimals = kpis.spot >= 1000 ? 1 : 2;
 
@@ -88,7 +88,7 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
         <div className="op-kpi-sub">
           {isPosGamma
             ? "amortecedor · tende a segurar e fazer range"
-            : "acelerador · tende a ampliar movimentos"}
+            : "acelerador · movimentos tendem a se estender"}
         </div>
       </div>
 

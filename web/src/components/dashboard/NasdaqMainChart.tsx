@@ -76,7 +76,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   const [winLabel, setWinLabel] = useState("6h");
   const [showGexProfile, setShowGexProfile] = useState(true);
   const [profileMode, setProfileMode] = useState<ProfileMode>("calls_puts");
-  const [profileAnchor, setProfileAnchor] = useState<ProfileAnchor>("open");
+  const [profileAnchor, setProfileAnchor] = useState<ProfileAnchor>("right");
   const [showFolegoOverlay, setShowFolegoOverlay] = useState(false);
   const [soundAlert, setSoundAlert] = useState(false);
   const [hoverInfo, setHoverInfo] = useState<{
@@ -199,7 +199,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
 
       let axisX: number;
       if (profileAnchor === "right") {
-        axisX = Math.max(150, plotWidth - (profileMode === "calls_puts" ? 210 : 190));
+        axisX = Math.max(120, plotWidth - 64);
       } else {
         const targetTime = profileAnchor === "open" ? openAnchorTime : lastBarTime;
         const rawX = targetTime != null ? chart.timeScale().timeToCoordinate(targetTime as UTCTimestamp) : null;
@@ -571,11 +571,12 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   const anchorLabel = profileAnchor === "open" ? "Abertura" : profileAnchor === "live" ? "Preço" : "Direita";
 
   const { axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight } = overlayLayout;
-  const leftAvail = Math.max(48, axisX - 12);
-  const rightAvail = Math.max(48, plotWidth - axisX - 12);
-  const halfSpan = Math.max(leftAvail, rightAvail);
-  const leftSpan = leftAvail;
-  const rightSpan = rightAvail;
+  const leftAvail = Math.max(40, axisX - 16);
+  const rightAvail = Math.max(40, plotWidth - axisX - 16);
+  const isRightAnchor = profileAnchor === "right";
+  const halfSpan = isRightAnchor ? 58 : Math.min(130, leftAvail, rightAvail);
+  const leftSpan = isRightAnchor ? 58 : leftAvail;
+  const rightSpan = isRightAnchor ? 58 : rightAvail;
   const maxShare = maxAbsGex / totalGrossGex;
   const scaleTicks = [-1, -0.5, 0, 0.5, 1];
 
