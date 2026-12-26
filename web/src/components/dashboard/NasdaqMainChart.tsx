@@ -37,6 +37,14 @@ interface OverlayBar {
   net_gex: number;
 }
 
+interface LevelPillItem {
+  id: string;
+  title: string;
+  price: number;
+  y: number;
+  color: string;
+}
+
 interface OverlayLayout {
   bars: OverlayBar[];
   axisX: number;
@@ -46,6 +54,8 @@ interface OverlayLayout {
   flipZoneBot: number | null;
   plotWidth: number;
   plotHeight: number;
+  rightAxisWidth: number;
+  levelPills: LevelPillItem[];
 }
 
 function getNyDateAndHm(utcSec: number): { date: string; hm: string } {
@@ -89,13 +99,15 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   } | null>(null);
   const [overlayLayout, setOverlayLayout] = useState<OverlayLayout>({
     bars: [],
-    axisX: 240,
+    axisX: 500,
     liveX: null,
     flipY: null,
     flipZoneTop: null,
     flipZoneBot: null,
     plotWidth: 600,
     plotHeight: 340,
+    rightAxisWidth: 66,
+    levelPills: [],
   });
   const [activePills, setActivePills] = useState<Record<string, boolean>>({
     GEX: true,
@@ -199,7 +211,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
 
       let axisX: number;
       if (profileAnchor === "right") {
-        axisX = Math.max(120, plotWidth - 64);
+        axisX = Math.max(120, plotWidth - 2);
       } else {
         const targetTime = profileAnchor === "open" ? openAnchorTime : lastBarTime;
         const rawX = targetTime != null ? chart.timeScale().timeToCoordinate(targetTime as UTCTimestamp) : null;
@@ -235,9 +247,93 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         }
       }
 
-      setOverlayLayout({ bars: mapped, axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight });
+      // Build collision-resolved level pills aligned to the right price axis
+      const spot = state.kpis.spot;
+      const sigDay = Math.max(state.day_map.sigma_day, 0.05);
+      const rawPills: Array<{ id: string; title: string; price: number; color: string }> = [];
+      const pushPill = (id: string, title: string, price: number | null | undefined, color: string) => {
+        if (price == null || !Number.isFinite(price)) return;
+        const z = ((price - spot) / sigDay).toFixed(1);
+        rawPills.push({
+          id,
+          title: `${title} ${Number(z) >= 0 ? `+${z}` : z}σ`,
+          price,
+          color,
+        });
+      };
+
+      if (activePills.GEX) {
+        const sameCw =
+          state.levels.cw_0dte != null &&
+          state.levels.cw_14d != null &&
+          Math.abs(state.levels.cw_0dte - state.levels.cw_14d) < 1e-4;
+        if (sameCw) {
+          pushPill("cw", "Call wall 0DTE/14d", state.levels.cw_0dte, "#94a3b8");
+        } else {
+          pushPill("cw14", "Call wall 14d", state.levels.cw_14d, "#94a3b8");
+          pushPill("cw0", "Call wall 0DTE", state.levels.cw_0dte, "#cbd5e1");
+        }
+        pushPill("flip", "Gamma flip", state.levels.gamma_flip, "#f59e0b");
+        pushPill("mp", "Max pain", state.levels.max_pain, "#a78bfa");
+        const samePw =
+          state.levels.pw_0dte != null &&
+          state.levels.pw_14d != null &&
+          Math.abs(state.levels.pw_0dte - state.levels.pw_14d) < 1e-4;
+        if (samePw) {
+          pushPill("pw", "Put wall 0DTE/14d", state.levels.pw_0dte, "#94a3b8");
+        } else {
+          pushPill("pw0", "Put wall 0DTE", state.levels.pw_0dte, "#cbd5e1");
+          pushPill("pw14", "Put wall 14d", state.levels.pw_14d, "#94a3b8");
+        }
+      }
+      if (activePills["Ao vivo"]) {
+        pushPill("vwap", "VWAP", state.kpis.vwap, "#7d8897");
+      }
+      if (activePills.Sessão) {
+        pushPill("open", "Abertura", state.day_map.open, "#7d8897");
+        pushPill("onh", "ON High", state.day_map.overnight_high, "#64748b");
+        pushPill("onl", "ON Low", state.day_map.overnight_low, "#64748b");
+      }
+
+      const mappedPills: LevelPillItem[] = rawPills
+        .map((p) => {
+          const y = series.priceToCoordinate(p.price);
+          return y != null && Number.isFinite(y) ? { ...p, y: Number(y) } : null;
+        })
+        .filter((x): x is LevelPillItem => x !== null && x.y >= 6 && x.y <= plotHeight - 10)
+        .sort((a, b) => a.y - b.y);
+
+      const minGap = 15;
+      for (let i = 1; i < mappedPills.length; i++) {
+        if (mappedPills[i].y - mappedPills[i - 1].y < minGap) {
+          mappedPills[i].y = mappedPills[i - 1].y + minGap;
+        }
+      }
+      const maxPillY = plotHeight - 12;
+      if (mappedPills.length && mappedPills[mappedPills.length - 1].y > maxPillY) {
+        const overflow = mappedPills[mappedPills.length - 1].y - maxPillY;
+        for (let i = 0; i < mappedPills.length; i++) mappedPills[i].y -= overflow;
+        for (let i = mappedPills.length - 2; i >= 0; i--) {
+          if (mappedPills[i + 1].y - mappedPills[i].y < minGap) {
+            mappedPills[i].y = mappedPills[i + 1].y - minGap;
+          }
+        }
+      }
+
+      setOverlayLayout({
+        bars: mapped,
+        axisX,
+        liveX,
+        flipY,
+        flipZoneTop,
+        flipZoneBot,
+        plotWidth,
+        plotHeight,
+        rightAxisWidth,
+        levelPills: mappedPills,
+      });
     };
-  }, [state.gex_by_strike, state.levels.gamma_flip, state.levels.flip_zone_low, state.levels.flip_zone_high, allBars, openAnchorTime, profileAnchor, profileMode]);
+  }, [state.gex_by_strike, state.levels, state.kpis.spot, state.kpis.vwap, state.day_map, activePills, allBars, openAnchorTime, profileAnchor, profileMode]);
 
   syncOverlayRef.current = syncGexOverlay;
 
@@ -254,16 +350,16 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
 
     const chart = createChart(el, {
       layout: {
-        background: { type: ColorType.Solid, color: "#0a0e17" },
-        textColor: "#9fb0c7",
+        background: { type: ColorType.Solid, color: "#0b0f14" },
+        textColor: "#7d8897",
       },
       localization: {
         locale: "pt-BR",
         timeFormatter: (t: Time) => fmtBrt(Number(t), true),
       },
       grid: {
-        vertLines: { color: "#151d2b" },
-        horzLines: { color: "#151d2b" },
+        vertLines: { color: "#1a202c" },
+        horzLines: { color: "#1a202c" },
       },
       crosshair: {
         mode: 0,
@@ -284,7 +380,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 6,
+        rightOffset: 24,
         tickMarkFormatter: (t: Time, markType: number) => fmtBrt(Number(t), markType <= 2),
       },
     });
@@ -448,20 +544,17 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     };
 
     const lines: Array<ReturnType<typeof series.createPriceLine>> = [];
-    const spot = state.kpis.spot;
-    const sigDay = Math.max(state.day_map.sigma_day, 0.05);
 
-    const addLine = (price: number | null, title: string, color: string, dashed = false) => {
+    const addLine = (price: number | null, _title: string, color: string, dashed = false) => {
       if (price == null) return;
-      const z = ((price - spot) / sigDay).toFixed(1);
       lines.push(
         series.createPriceLine({
           price,
           color,
           lineWidth: 1,
           lineStyle: dashed ? 2 : 0,
-          axisLabelVisible: true,
-          title: `${title} ${Number(z) >= 0 ? `+${z}` : z}σ`,
+          axisLabelVisible: false,
+          title: "",
         })
       );
     };
@@ -472,33 +565,33 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         state.levels.cw_14d != null &&
         Math.abs(state.levels.cw_0dte - state.levels.cw_14d) < 1e-4;
       if (sameCw) {
-        addLine(state.levels.cw_0dte, `Call wall 0DTE/14d${gexAtStrike(state.levels.cw_0dte, "call")}`, "#22c55e", false);
+        addLine(state.levels.cw_0dte, `Call wall 0DTE/14d${gexAtStrike(state.levels.cw_0dte, "call")}`, "#64748b", false);
       } else {
-        addLine(state.levels.cw_14d, `Call wall +14d${gexAtStrike(state.levels.cw_14d, "call")}`, "#16a34a", true);
-        addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte, "call")}`, "#22c55e", false);
+        addLine(state.levels.cw_14d, `Call wall +14d${gexAtStrike(state.levels.cw_14d, "call")}`, "#64748b", true);
+        addLine(state.levels.cw_0dte, `Call wall 0DTE${gexAtStrike(state.levels.cw_0dte, "call")}`, "#94a3b8", false);
       }
 
       addLine(state.levels.gamma_flip, "Gamma flip", "#f59e0b", false);
-      addLine(state.levels.max_pain, "Max pain 0DTE", "#a855f7", true);
+      addLine(state.levels.max_pain, "Max pain 0DTE", "#818cf8", true);
 
       const samePw =
         state.levels.pw_0dte != null &&
         state.levels.pw_14d != null &&
         Math.abs(state.levels.pw_0dte - state.levels.pw_14d) < 1e-4;
       if (samePw) {
-        addLine(state.levels.pw_0dte, `Put wall 0DTE/14d${gexAtStrike(state.levels.pw_0dte, "put")}`, "#ef4444", false);
+        addLine(state.levels.pw_0dte, `Put wall 0DTE/14d${gexAtStrike(state.levels.pw_0dte, "put")}`, "#64748b", false);
       } else {
-        addLine(state.levels.pw_0dte, `Put wall 0DTE${gexAtStrike(state.levels.pw_0dte, "put")}`, "#ef4444", false);
-        addLine(state.levels.pw_14d, `Put wall 14d${gexAtStrike(state.levels.pw_14d, "put")}`, "#dc2626", true);
+        addLine(state.levels.pw_0dte, `Put wall 0DTE${gexAtStrike(state.levels.pw_0dte, "put")}`, "#94a3b8", false);
+        addLine(state.levels.pw_14d, `Put wall 14d${gexAtStrike(state.levels.pw_14d, "put")}`, "#64748b", true);
       }
     }
     if (activePills["Ao vivo"]) {
-      addLine(state.kpis.vwap, "VWAP", "#60a5fa", true);
+      addLine(state.kpis.vwap, "VWAP", "#7d8897", true);
     }
     if (activePills.Sessão) {
-      addLine(state.day_map.open, "Abertura", "#94a3b8", true);
-      addLine(state.day_map.overnight_high, "ON High", "#64748b", true);
-      addLine(state.day_map.overnight_low, "ON Low", "#64748b", true);
+      addLine(state.day_map.open, "Abertura", "#64748b", true);
+      addLine(state.day_map.overnight_high, "ON High", "#475569", true);
+      addLine(state.day_map.overnight_low, "ON Low", "#475569", true);
     }
 
     const raf = requestAnimationFrame(syncGexOverlay);
@@ -529,17 +622,6 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   }, [soundAlert, state.kpis.flip_dist_live]);
 
   const overlayBars = overlayLayout.bars;
-  const totalGrossGex = useMemo(
-    () =>
-      Math.max(
-        state.gex_by_strike.reduce(
-          (acc, g) => acc + Math.abs(g.call_gex ?? 0) + Math.abs(g.put_gex ?? 0),
-          0
-        ),
-        1
-      ),
-    [state.gex_by_strike]
-  );
 
   const maxAbsGex = useMemo(() => {
     if (!overlayBars.length) return 1;
@@ -570,15 +652,13 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   };
   const anchorLabel = profileAnchor === "open" ? "Abertura" : profileAnchor === "live" ? "Preço" : "Direita";
 
-  const { axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight } = overlayLayout;
+  const { axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight, rightAxisWidth, levelPills } = overlayLayout;
   const leftAvail = Math.max(40, axisX - 16);
   const rightAvail = Math.max(40, plotWidth - axisX - 16);
   const isRightAnchor = profileAnchor === "right";
-  const halfSpan = isRightAnchor ? 58 : Math.min(130, leftAvail, rightAvail);
-  const leftSpan = isRightAnchor ? 58 : leftAvail;
-  const rightSpan = isRightAnchor ? 58 : rightAvail;
-  const maxShare = maxAbsGex / totalGrossGex;
-  const scaleTicks = [-1, -0.5, 0, 0.5, 1];
+  const rightBarSpan = Math.max(48, Math.min(120, Math.round(plotWidth * 0.18)));
+  const leftSpan = isRightAnchor ? rightBarSpan : leftAvail;
+  const rightSpan = isRightAnchor ? rightBarSpan : rightAvail;
 
   return (
     <div className="op-card">
@@ -767,21 +847,21 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
                         width={wPut}
                         height={barHeight}
                         rx={1.5}
-                        fill={hovered ? "rgba(232, 121, 249, 0.92)" : "rgba(217, 70, 239, 0.76)"}
-                        stroke={hovered ? "#fdf4ff" : "#e879f9"}
-                        strokeWidth={hovered ? 1.1 : 0.4}
+                        fill={hovered ? "rgba(129, 140, 248, 0.55)" : "rgba(129, 140, 248, 0.28)"}
+                        stroke={hovered ? "#c7d2fe" : "rgba(129, 140, 248, 0.4)"}
+                        strokeWidth={hovered ? 1 : 0.35}
                       />
                     )}
                     {wCall > 0 && (
                       <rect
-                        x={axisX}
+                        x={isRightAnchor ? axisX - wCall : axisX}
                         y={yTop}
                         width={wCall}
                         height={barHeight}
                         rx={1.5}
-                        fill={hovered ? "rgba(34, 211, 238, 0.92)" : "rgba(6, 182, 212, 0.76)"}
-                        stroke={hovered ? "#ecfeff" : "#67e8f9"}
-                        strokeWidth={hovered ? 1.1 : 0.4}
+                        fill={hovered ? "rgba(20, 184, 166, 0.55)" : "rgba(20, 184, 166, 0.30)"}
+                        stroke={hovered ? "#99f6e4" : "rgba(20, 184, 166, 0.45)"}
+                        strokeWidth={hovered ? 1 : 0.35}
                       />
                     )}
                   </g>
@@ -793,7 +873,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
               return (
                 <rect
                   key={g.strike}
-                  x={pos ? axisX : axisX - wNet}
+                  x={isRightAnchor ? axisX - wNet : pos ? axisX : axisX - wNet}
                   y={yTop}
                   width={wNet}
                   height={barHeight}
@@ -801,38 +881,58 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
                   fill={
                     pos
                       ? hovered
-                        ? "rgba(34, 211, 238, 0.92)"
-                        : "rgba(6, 182, 212, 0.78)"
+                        ? "rgba(20, 184, 166, 0.55)"
+                        : "rgba(20, 184, 166, 0.32)"
                       : hovered
-                        ? "rgba(232, 121, 249, 0.92)"
-                        : "rgba(217, 70, 239, 0.78)"
+                        ? "rgba(245, 158, 11, 0.55)"
+                        : "rgba(245, 158, 11, 0.30)"
                   }
-                  stroke={pos ? (hovered ? "#ecfeff" : "#67e8f9") : hovered ? "#fdf4ff" : "#e879f9"}
-                  strokeWidth={hovered ? 1.1 : 0.4}
+                  stroke={pos ? (hovered ? "#99f6e4" : "rgba(20, 184, 166, 0.45)") : hovered ? "#fde68a" : "rgba(245, 158, 11, 0.45)"}
+                  strokeWidth={hovered ? 1 : 0.35}
                 />
               );
             })}
-
-            {scaleTicks.map((frac) => {
-              const x = axisX + frac * halfSpan;
-              const val = frac * maxShare;
-              const label = val === 0 ? "0.00" : `${val > 0 ? "+" : ""}${val.toFixed(2)}`;
-              return (
-                <text
-                  key={frac}
-                  x={x}
-                  y={plotHeight - 4}
-                  textAnchor="middle"
-                  fill="#f59e0b"
-                  fontSize={9}
-                  fontWeight={700}
-                  fontFamily="JetBrains Mono, monospace"
-                >
-                  {label}
-                </text>
-              );
-            })}
           </svg>
+        )}
+
+        {/* Opaque, collision-resolved level pills aligned cleanly left of the right price axis */}
+        {levelPills.length > 0 && (
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: rightAxisWidth + 6,
+              bottom: 0,
+              pointerEvents: "none",
+              zIndex: 10,
+            }}
+          >
+            {levelPills.map((p) => (
+              <div
+                key={p.id}
+                className="op-tabular"
+                style={{
+                  position: "absolute",
+                  right: 0,
+                  top: `${p.y}px`,
+                  transform: "translateY(-50%)",
+                  background: "#0e1218",
+                  border: `1px solid ${p.color}`,
+                  color: p.color,
+                  fontSize: "9.5px",
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                  padding: "1px 5px",
+                  borderRadius: "3px",
+                  whiteSpace: "nowrap",
+                  boxShadow: "0 1px 3px rgba(0, 0, 0, 0.7)",
+                }}
+              >
+                {p.title} · {p.price.toFixed(2)}
+              </div>
+            ))}
+          </div>
         )}
       </div>
     </div>
