@@ -110,9 +110,13 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     levelPills: [],
   });
   const [activePills, setActivePills] = useState<Record<string, boolean>>({
+    "★ Zonas-chave": false,
     GEX: true,
     "Ao vivo": true,
+    EM: false,
+    σ: false,
     Sessão: false,
+    GexDash: false,
   });
 
   const togglePill = (p: string) => setActivePills((prev) => ({ ...prev, [p]: !prev[p] }));
@@ -147,11 +151,14 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     const w = WINDOWS.find((x) => x.label === label) ?? WINDOWS[2];
     const total = bars.length;
     if (w.bars >= total || total <= 12) {
-      chart.timeScale().fitContent();
+      chart.timeScale().setVisibleLogicalRange({
+        from: -4,
+        to: total + 20,
+      });
     } else {
       chart.timeScale().setVisibleLogicalRange({
-        from: Math.max(0, total - w.bars),
-        to: total + 6,
+        from: Math.max(-4, total - w.bars),
+        to: total + 20,
       });
     }
   };
@@ -247,16 +254,32 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         }
       }
 
-      // Build collision-resolved level pills aligned to the right price axis
+      // Build collision-resolved level pills aligned to the right price axis: {Nome} {±GEX} {±σ}σ
       const spot = state.kpis.spot;
       const sigDay = Math.max(state.day_map.sigma_day, 0.05);
+      const gexStrFor = (px: number | null | undefined, side: "call" | "put"): string => {
+        if (px == null || !state.gex_by_strike.length) return "";
+        let best = state.gex_by_strike[0];
+        let bestD = Math.abs(best.strike - px);
+        for (const g of state.gex_by_strike) {
+          const d = Math.abs(g.strike - px);
+          if (d < bestD) {
+            bestD = d;
+            best = g;
+          }
+        }
+        const v = side === "call" ? best.call_gex ?? best.net_gex : best.put_gex ?? best.net_gex;
+        return Math.abs(v) >= 1e3 ? ` ${fmtGexShort(v)}` : "";
+      };
+
       const rawPills: Array<{ id: string; title: string; price: number; color: string }> = [];
-      const pushPill = (id: string, title: string, price: number | null | undefined, color: string) => {
+      const pushPill = (id: string, title: string, price: number | null | undefined, color: string, gexStr = "") => {
         if (price == null || !Number.isFinite(price)) return;
         const z = ((price - spot) / sigDay).toFixed(1);
+        const zStr = Number(z) >= 0 ? `+${z}` : z;
         rawPills.push({
           id,
-          title: `${title} ${Number(z) >= 0 ? `+${z}` : z}σ`,
+          title: `${title}${gexStr} ${zStr}σ`,
           price,
           color,
         });
@@ -268,10 +291,10 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           state.levels.cw_14d != null &&
           Math.abs(state.levels.cw_0dte - state.levels.cw_14d) < 1e-4;
         if (sameCw) {
-          pushPill("cw", "Call wall 0DTE/14d", state.levels.cw_0dte, "#94a3b8");
+          pushPill("cw", "Call wall 0DTE/14d", state.levels.cw_0dte, "#94a3b8", gexStrFor(state.levels.cw_0dte, "call"));
         } else {
-          pushPill("cw14", "Call wall 14d", state.levels.cw_14d, "#94a3b8");
-          pushPill("cw0", "Call wall 0DTE", state.levels.cw_0dte, "#cbd5e1");
+          pushPill("cw14", "Call wall 14d", state.levels.cw_14d, "#94a3b8", gexStrFor(state.levels.cw_14d, "call"));
+          pushPill("cw0", "Call wall 0DTE", state.levels.cw_0dte, "#cbd5e1", gexStrFor(state.levels.cw_0dte, "call"));
         }
         pushPill("flip", "Gamma flip", state.levels.gamma_flip, "#f59e0b");
         pushPill("mp", "Max pain", state.levels.max_pain, "#a78bfa");
@@ -280,14 +303,26 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           state.levels.pw_14d != null &&
           Math.abs(state.levels.pw_0dte - state.levels.pw_14d) < 1e-4;
         if (samePw) {
-          pushPill("pw", "Put wall 0DTE/14d", state.levels.pw_0dte, "#94a3b8");
+          pushPill("pw", "Put wall 0DTE/14d", state.levels.pw_0dte, "#94a3b8", gexStrFor(state.levels.pw_0dte, "put"));
         } else {
-          pushPill("pw0", "Put wall 0DTE", state.levels.pw_0dte, "#cbd5e1");
-          pushPill("pw14", "Put wall 14d", state.levels.pw_14d, "#94a3b8");
+          pushPill("pw0", "Put wall 0DTE", state.levels.pw_0dte, "#cbd5e1", gexStrFor(state.levels.pw_0dte, "put"));
+          pushPill("pw14", "Put wall 14d", state.levels.pw_14d, "#94a3b8", gexStrFor(state.levels.pw_14d, "put"));
         }
       }
       if (activePills["Ao vivo"]) {
         pushPill("vwap", "VWAP", state.kpis.vwap, "#7d8897");
+      }
+      if (activePills.EM && state.day_map.open && state.day_map.em_08) {
+        pushPill("em_hi", "EM +0.8σ", state.day_map.open + state.day_map.em_08, "#94a3b8");
+        pushPill("em_lo", "EM -0.8σ", state.day_map.open - state.day_map.em_08, "#94a3b8");
+      }
+      if (activePills["σ"] && state.day_map.open && state.day_map.sigma_day) {
+        pushPill("sig_hi", "+1σ", state.day_map.open + state.day_map.sigma_day, "#64748b");
+        pushPill("sig_lo", "-1σ", state.day_map.open - state.day_map.sigma_day, "#64748b");
+      }
+      if (activePills["★ Zonas-chave"]) {
+        state.zones?.ACIMA?.slice(0, 1).forEach((z, idx) => pushPill(`za_${idx}`, "Zona acima", z.center, "#14b8a6"));
+        state.zones?.ABAIXO?.slice(0, 1).forEach((z, idx) => pushPill(`zb_${idx}`, "Zona abaixo", z.center, "#818cf8"));
       }
       if (activePills.Sessão) {
         pushPill("open", "Abertura", state.day_map.open, "#7d8897");
@@ -298,9 +333,12 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
       const mappedPills: LevelPillItem[] = rawPills
         .map((p) => {
           const y = series.priceToCoordinate(p.price);
-          return y != null && Number.isFinite(y) ? { ...p, y: Number(y) } : null;
+          if (y == null || !Number.isFinite(y)) return null;
+          const yn = Number(y);
+          if (yn < -4 || yn > plotHeight + 4) return null;
+          return { ...p, y: Math.max(8, Math.min(plotHeight - 10, yn)) };
         })
-        .filter((x): x is LevelPillItem => x !== null && x.y >= 6 && x.y <= plotHeight - 10)
+        .filter((x): x is LevelPillItem => x !== null)
         .sort((a, b) => a.y - b.y);
 
       const minGap = 15;
@@ -333,7 +371,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         levelPills: mappedPills,
       });
     };
-  }, [state.gex_by_strike, state.levels, state.kpis.spot, state.kpis.vwap, state.day_map, activePills, allBars, openAnchorTime, profileAnchor, profileMode]);
+  }, [state.gex_by_strike, state.levels, state.kpis.spot, state.kpis.vwap, state.day_map, state.zones, activePills, allBars, openAnchorTime, profileAnchor, profileMode]);
 
   syncOverlayRef.current = syncGexOverlay;
 
@@ -361,6 +399,11 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         vertLines: { color: "#1a202c" },
         horzLines: { color: "#1a202c" },
       },
+      rightPriceScale: {
+        borderColor: "#1a202c",
+        alignLabels: true,
+        scaleMargins: { top: 0.08, bottom: 0.08 },
+      },
       crosshair: {
         mode: 0,
       },
@@ -378,9 +421,10 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
       width: Math.max(el.clientWidth, 260),
       height: Math.max(el.clientHeight, 220),
       timeScale: {
+        borderColor: "#1a202c",
         timeVisible: true,
         secondsVisible: false,
-        rightOffset: 24,
+        rightOffset: 20,
         tickMarkFormatter: (t: Time, markType: number) => fmtBrt(Number(t), markType <= 2),
       },
     });
@@ -553,7 +597,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
           color,
           lineWidth: 1,
           lineStyle: dashed ? 2 : 0,
-          axisLabelVisible: false,
+          axisLabelVisible: true,
           title: "",
         })
       );
@@ -929,7 +973,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
                   boxShadow: "0 1px 3px rgba(0, 0, 0, 0.7)",
                 }}
               >
-                {p.title} · {p.price.toFixed(2)}
+                {p.title}
               </div>
             ))}
           </div>
