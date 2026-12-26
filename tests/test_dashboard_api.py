@@ -18,6 +18,13 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
         assert len(j["iv_band"]["iv_history"]) >= 10
         assert len(j["breadth"]["sectors"]) == 5
         assert len(j["breadth"]["heatmap"]) == 29
+        assert "weighted_avg_pct" in j["breadth"]
+        assert len(j["breadth"]["semis_vs_nq"]["series"]) >= 10
+        assert len(j["breadth"]["megacaps_vs_nq"]["series"]) >= 10
+        assert "m15_pct" in j["breadth"]["megacaps"]["items"][0]
+        assert j["kpis"]["roro"]["min_score"] == -100 and j["kpis"]["roro"]["max_score"] == 100
+        assert j["kpis"]["roro"]["score"] == sum(c["contribution"] for c in j["kpis"]["roro"]["contributions"])
+        assert "tech_leadership_15m_pp" in j["kpis"] and "tech_leadership_5m_pp" in j["kpis"]
 
         # QQQ -> MNQ unit conversion keeps call_wall >= put_wall and exposes Flip Zone
         r_mnq = client.get("/api/dashboard/state?ticker=QQQ&unit=MNQ")

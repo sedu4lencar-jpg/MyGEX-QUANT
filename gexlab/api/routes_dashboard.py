@@ -416,9 +416,61 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
         if ndx_p <= 0:
             ndx_s = float(st.spots.get("QQQ", ndx_s))
             ndx_p = float(st.prev_close.get("QQQ", ndx_s))
+        ndx_bars_m1 = list(st.candles_m1.get("NDX") or st.candles_m1.get("QQQ") or [])
+        spx_bars_m1 = list(st.candles_m1.get("SPX") or st.candles_m1.get("SPY") or [])
+
     spx_ret = (spx_s / spx_p - 1.0) if spx_p > 0 else 0.0
     ndx_ret = (ndx_s / ndx_p - 1.0) if ndx_p > 0 else 0.0
     tech_lead = compute_tech_leadership(ndx_ret, spx_ret)
+
+    def _bar_ret_m(bar_list: list[dict], mins: int) -> float:
+        if len(bar_list) < 2:
+            return 0.0
+        t_last = int(bar_list[-1]["time"])
+        c_last = float(bar_list[-1]["c"])
+        target = t_last - mins * 60
+        ref_c = float(bar_list[0]["c"])
+        for b in reversed(bar_list[:-1]):
+            ref_c = float(b["c"])
+            if int(b["time"]) <= target:
+                break
+        return (c_last / ref_c - 1.0) if ref_c > 0 else 0.0
+
+    ndx_ret_15m = _bar_ret_m(ndx_bars_m1, 15)
+    spx_ret_15m = _bar_ret_m(spx_bars_m1, 15)
+    ndx_ret_5m = _bar_ret_m(ndx_bars_m1, 5)
+    spx_ret_5m = _bar_ret_m(spx_bars_m1, 5)
+    tech_lead_15m = compute_tech_leadership(ndx_ret_15m, spx_ret_15m)
+    tech_lead_5m = compute_tech_leadership(ndx_ret_5m, spx_ret_5m)
+
+    semis_row_cur = next((s for s in breadth["sectors"] if s["sector"] == "Semis"), None)
+    semis_d1_pp = round((semis_row_cur["day_pct"] if semis_row_cur else 0.0) - ndx_ret * 100.0, 2)
+    semis_m15_pp = round((semis_row_cur["m15_pct"] if semis_row_cur else 0.0) - ndx_ret_15m * 100.0, 2)
+
+    mega_items = breadth["megacaps"]["items"]
+    mega_day_avg = (sum(m["change_pct"] for m in mega_items) / len(mega_items)) if mega_items else 0.0
+    mega_m15_avg = (sum(m.get("m15_pct", 0.0) for m in mega_items) / len(mega_items)) if mega_items else 0.0
+    mega_d1_pp = round(mega_day_avg - ndx_ret * 100.0, 2)
+    mega_m15_pp = round(mega_m15_avg - ndx_ret_15m * 100.0, 2)
+
+    breadth["semis_vs_nq"] = {
+        "m15_pp": semis_m15_pp,
+        "d1_pp": semis_d1_pp,
+        "series": [
+            {"ts": p["ts"], "value": float(p.get("semis_vs_nq", 0.0))}
+            for p in sector_hist[-120:]
+            if "semis_vs_nq" in p
+        ],
+    }
+    breadth["megacaps_vs_nq"] = {
+        "m15_pp": mega_m15_pp,
+        "d1_pp": mega_d1_pp,
+        "series": [
+            {"ts": p["ts"], "value": float(p.get("megacaps_vs_nq", 0.0))}
+            for p in sector_hist[-120:]
+            if "megacaps_vs_nq" in p
+        ],
+    }
 
     def _slice_macro_horizon(hist_map: dict[str, list[dict]], minutes: int, min_pts: int = 2) -> dict[str, list[float]]:
         out: dict[str, list[float]] = {}
@@ -866,9 +918,12 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             },
             "roro": roro,
             "tech_leadership_pp": tech_lead,
+            "tech_leadership_15m_pp": tech_lead_15m,
+            "tech_leadership_5m_pp": tech_lead_5m,
             "ndx_pct": round(ndx_ret * 100.0, 2),
             "spx_pct": round(spx_ret * 100.0, 2),
             "vix_last": vix_last,
+            "vix_day_pct": round(_macro_d1_pct(vix_pts), 2) if vix_pts else None,
         },
         "levels": {
             "cw_14d": cw14_d,

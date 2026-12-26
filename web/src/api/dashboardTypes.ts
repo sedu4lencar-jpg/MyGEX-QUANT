@@ -37,6 +37,9 @@ export interface DashboardState {
     macro_bias: { m1: string; m5: string; m15: string };
     roro: {
       score: number;
+      score_15m?: number;
+      score_d1?: number;
+      direction?: string;
       min_score: number;
       max_score: number;
       regime: string;
@@ -49,6 +52,8 @@ export interface DashboardState {
         sign: number;
         z_15m: number;
         z_d1: number;
+        pct_15m?: number;
+        pct_d1?: number;
         contribution: number;
         beta?: number;
         corr?: number;
@@ -56,9 +61,12 @@ export interface DashboardState {
       }>;
     };
     tech_leadership_pp: number;
+    tech_leadership_15m_pp?: number;
+    tech_leadership_5m_pp?: number;
     ndx_pct?: number;
     spx_pct?: number;
     vix_last?: number | null;
+    vix_day_pct?: number | null;
   };
   levels: {
     cw_14d: number | null;
@@ -116,6 +124,7 @@ export interface DashboardState {
     }>;
     total_pts_nq: number;
     coverage_weight_pct: number;
+    weighted_avg_pct?: number;
     heatmap: Array<{
       ticker: string;
       sector: string;
@@ -125,12 +134,22 @@ export interface DashboardState {
     megacaps: {
       up: number;
       down: number;
-      items: Array<{ ticker: string; change_pct: number }>;
+      items: Array<{ ticker: string; change_pct: number; m15_pct?: number }>;
     };
     semis_filter?: {
       status: string;
       day_pct: number;
       m15_pct: number;
+    };
+    semis_vs_nq?: {
+      m15_pp: number;
+      d1_pp: number;
+      series: Array<{ ts: string; value: number }>;
+    };
+    megacaps_vs_nq?: {
+      m15_pp: number;
+      d1_pp: number;
+      series: Array<{ ts: string; value: number }>;
     };
     equities_15m_real?: boolean;
     sector_series?: Array<{ ts: string; sectors: Record<string, number> }>;

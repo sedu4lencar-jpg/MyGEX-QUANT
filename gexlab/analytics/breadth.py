@@ -241,16 +241,25 @@ def compute_sector_breadth(
     down_count = 0
     for t in megacaps_list:
         chg = round(float(returns_day.get(t, 0.0)) * 100.0, 2)
+        m15 = round(float(returns_15m.get(t, 0.0)) * 100.0, 2)
         if chg >= 0:
             up_count += 1
         else:
             down_count += 1
-        megacaps.append({"ticker": t, "change_pct": chg})
+        megacaps.append({"ticker": t, "change_pct": chg, "m15_pct": m15})
+
+    weighted_num = sum(
+        w * float(returns_day.get(t, 0.0))
+        for ticker_weights in sectors_cfg.values()
+        for t, w in ticker_weights.items()
+    )
+    weighted_avg_pct = round((weighted_num / total_weight_pct) * 100.0, 2) if total_weight_pct > 0 else 0.0
 
     return {
         "sectors": sectors_out,
         "total_pts_nq": round(total_pts, 2),
         "coverage_weight_pct": round(total_weight_pct, 2),
+        "weighted_avg_pct": weighted_avg_pct,
         "heatmap": heatmap_items,
         "megacaps": {
             "up": up_count,
@@ -445,8 +454,12 @@ def compute_roro_score(
         latest_dev = centered[:, -1]
         turbulence = float(max(0.0, (latest_dev.T @ inv_cov @ latest_dev) / len(aligned_keys)))
 
+    ar_scale = float(np.clip((absorption_ratio - 0.22) / 0.33, 0.50, 1.10)) if min_aligned >= 15 else 1.0
+    scale_pts = 7.5 * ar_scale
+
     contributions = []
-    raw_sum = 0.0
+    sum_15m = 0.0
+    sum_d1 = 0.0
     for key, label, prior_sign in specs:
         p_short = list(macro_series_15m.get(key, []))
         p_d1 = list(macro_series_d1.get(key, []))
@@ -470,16 +483,20 @@ def compute_roro_score(
         # Horizon-consistent standardized log-returns (eliminates 2-point +-0.707 artifact)
         if len(p_short) >= 2 and p_short[0] > 0 and p_short[-1] > 0:
             ret_short = float(np.log(max(p_short[-1], 1e-12) / max(p_short[0], 1e-12)))
+            pct_short = (float(p_short[-1]) / float(p_short[0]) - 1.0) * 100.0
             k_eff = max(0.2, float(horizon_step_ratio)) if horizon_step_ratio is not None else max(1.0, float(len(p_short) - 1))
             z_short = float(np.clip(ret_short / (sig_a * np.sqrt(k_eff)), -5.0, 5.0))
         else:
+            pct_short = 0.0
             z_short = 0.0
 
         if len(p_d1) >= 2 and p_d1[0] > 0 and p_d1[-1] > 0:
             ret_d1 = float(np.log(max(p_d1[-1], 1e-12) / max(p_d1[0], 1e-12)))
+            pct_d1 = (float(p_d1[-1]) / float(p_d1[0]) - 1.0) * 100.0
             k_d1 = max(1.0, float(len(p_d1) - 1))
             z_d1 = float(np.clip(ret_d1 / (sig_a * np.sqrt(k_d1)), -5.0, 5.0))
         else:
+            pct_d1 = 0.0
             z_d1 = 0.0
 
         # Empirical Beta orientation + correlation weighting when sample is sufficient.
@@ -500,36 +517,49 @@ def compute_roro_score(
             eff_sign = prior_sign
             weight = 1.0
 
+        sum_15m += eff_sign * weight * z_short * scale_pts
+        sum_d1 += eff_sign * weight * z_d1 * scale_pts
         combined = eff_sign * weight * (0.6 * z_short + 0.4 * z_d1)
-        contrib = int(np.clip(np.round(combined), -2, 2))
-        raw_sum += combined
+        contrib = int(np.clip(np.round(combined * scale_pts), -20, 20))
         contributions.append({
             "asset": key,
             "label": label,
             "sign": eff_sign,
             "z_15m": round(z_short, 2),
             "z_d1": round(z_d1, 2),
+            "pct_15m": round(pct_short, 2),
+            "pct_d1": round(pct_d1, 2),
             "contribution": contrib,
             "beta": round(beta, 3),
             "corr": round(corr, 3),
             "weight": round(weight, 2),
         })
 
-    # Scale composite score by PCA Absorption Ratio coupling strength when full macro panel exists
-    ar_scale = float(np.clip((absorption_ratio - 0.22) / 0.33, 0.50, 1.10)) if min_aligned >= 15 else 1.0
-    total = int(np.clip(np.round(sum(c["contribution"] for c in contributions) * ar_scale), -10, 10))
+    total = int(np.clip(sum(c["contribution"] for c in contributions), -100, 100))
+    score_15m = int(np.clip(np.round(sum_15m), -100, 100))
+    score_d1 = int(np.clip(np.round(sum_d1), -100, 100))
 
-    if total <= -2:
+    if score_15m >= score_d1 + 4:
+        direction = "virando pra on"
+    elif score_15m <= score_d1 - 4:
+        direction = "virando pra off"
+    else:
+        direction = "estável"
+
+    if total <= -15:
         regime = "Risk-off"
-    elif total >= 2:
+    elif total >= 15:
         regime = "Risk-on"
     else:
         regime = "Neutro"
 
     return {
         "score": total,
-        "min_score": -10,
-        "max_score": 10,
+        "score_15m": score_15m,
+        "score_d1": score_d1,
+        "direction": direction,
+        "min_score": -100,
+        "max_score": 100,
         "regime": regime,
         "model": "ewma_cov_beta",
         "absorption_ratio": round(absorption_ratio, 3),

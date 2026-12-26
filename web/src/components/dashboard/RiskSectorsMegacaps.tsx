@@ -5,246 +5,285 @@ interface Props {
   state: DashboardState;
 }
 
-const SECTOR_COLORS: Record<string, string> = {
-  Semis: "#38bdf8",
-  Tecnologia: "#3b82f6",
-  "Comunicação": "#a855f7",
-  "Cons. discricionário": "#f59e0b",
-  "Cons. básico": "#14b8a6",
-};
+function RotationSpark({
+  series,
+  yScaleFactor,
+}: {
+  series: Array<{ ts: string; value: number }>;
+  yScaleFactor: number;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const w = 190;
+  const h = 76;
+
+  if (series.length < 2) {
+    return (
+      <div className="op-muted" style={{ fontSize: 10, height: h, display: "flex", alignItems: "center" }}>
+        Aguardando série intradiária...
+      </div>
+    );
+  }
+
+  const vals = series.map((p) => p.value);
+  const minV = Math.min(0, ...vals);
+  const maxV = Math.max(0, ...vals);
+  const spanBase = Math.max(Math.abs(maxV - minV), 0.15);
+  const pad = spanBase * 0.12 * yScaleFactor;
+  const lo = minV - pad;
+  const hi = maxV + pad;
+  const span = Math.max(hi - lo, 0.1);
+
+  const xOf = (idx: number) => 4 + (idx / Math.max(vals.length - 1, 1)) * (w - 8);
+  const yOf = (v: number) => Math.max(5, Math.min(h - 5, h - 5 - ((v - lo) / span) * (h - 10)));
+  const zeroY = yOf(0);
+  const lastVal = vals[vals.length - 1];
+  const color = lastVal >= 0 ? "#22c55e" : "#ef4444";
+  const pts = vals.map((v, idx) => `${xOf(idx).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
+
+  const hIdx = hoverIdx != null && hoverIdx >= 0 && hoverIdx < series.length ? hoverIdx : null;
+
+  return (
+    <svg
+      viewBox={`0 0 ${w} ${h}`}
+      style={{ width: "100%", height: h, cursor: "crosshair" }}
+      onMouseLeave={() => setHoverIdx(null)}
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect();
+        if (!rect.width) return;
+        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+        setHoverIdx(Math.round(frac * (series.length - 1)));
+      }}
+    >
+      <line x1="0" y1={zeroY} x2={w} y2={zeroY} stroke="#233044" strokeDasharray="3,3" />
+      <polyline fill="none" stroke={color} strokeWidth="1.6" points={pts} />
+      <circle cx={xOf(vals.length - 1)} cy={yOf(lastVal)} r="2.5" fill={color} />
+      {hIdx != null && (
+        <g>
+          <line x1={xOf(hIdx)} y1="2" x2={xOf(hIdx)} y2={h - 2} stroke="#64748b" strokeDasharray="2,2" />
+          <circle cx={xOf(hIdx)} cy={yOf(vals[hIdx])} r="2.8" fill="#38bdf8" />
+          <rect
+            x={Math.min(w - 58, Math.max(2, xOf(hIdx) - 29))}
+            y="2"
+            width="56"
+            height="13"
+            rx="2"
+            fill="#182131"
+            stroke="#38bdf8"
+            strokeWidth="0.6"
+          />
+          <text
+            x={Math.min(w - 30, Math.max(30, xOf(hIdx)))}
+            y="11"
+            textAnchor="middle"
+            fill="#f8fafc"
+            fontSize="7.5"
+            fontFamily="JetBrains Mono"
+          >
+            {`${vals[hIdx] >= 0 ? "+" : ""}${vals[hIdx].toFixed(2)} p.p.`}
+          </text>
+        </g>
+      )}
+    </svg>
+  );
+}
 
 export default function RiskSectorsMegacaps({ state }: Props) {
-  const [focusSector, setFocusSector] = useState<string | null>(null);
   const [yScaleFactor, setYScaleFactor] = useState<number>(1);
   const { roro } = state.kpis;
-  const { sectors, total_pts_nq, megacaps } = state.breadth;
-  const angle = Math.max(-90, Math.min(90, (roro.score / 10) * 90));
-  const totalM15Pts = sectors.reduce((acc, s) => acc + (s.m15_pct / 100) * state.kpis.spot * (s.weight_pct / 100), 0);
-  const activeSector = sectors.find((s) => s.sector === focusSector) ?? null;
+  const { megacaps, semis_vs_nq, megacaps_vs_nq } = state.breadth;
+
+  const maxScore = Math.max(Math.abs(roro.max_score || 100), 10);
+  const angle = Math.max(-90, Math.min(90, (roro.score / maxScore) * 90));
+  const scoreCls = roro.regime === "Risk-on" ? "op-pos" : roro.regime === "Risk-off" ? "op-neg" : "op-warn";
+
+  const semisM15 = semis_vs_nq?.m15_pp ?? 0;
+  const semisD1 = semis_vs_nq?.d1_pp ?? 0;
+  const megaM15 = megacaps_vs_nq?.m15_pp ?? 0;
+  const megaD1 = megacaps_vs_nq?.d1_pp ?? 0;
 
   return (
     <div className="op-card">
       <div className="op-card-header">
         <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> RISCO, SETORES E MEGACAPS{" "}
+          <span className="op-drag-dots">⋮⋮</span> RISCO, SEMIS E MEGACAPS{" "}
           <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 10 }}>
-            · valores e sinais médios das ações e índices que puxam no tape · % desde o fechamento anterior · só no pregão regular
+            · p.p. = variação de um ativo menos a do outro · acima de zero = o primeiro liderando
           </span>
         </span>
         <div className="op-toolbar-group">
-          <button type="button" className="op-pill" title="Zoom in escala setorial" onClick={() => setYScaleFactor((f) => Math.max(0.25, f * 0.7))}>+</button>
-          <button type="button" className="op-pill" title="Zoom out escala setorial" onClick={() => setYScaleFactor((f) => Math.min(3, f * 1.4))}>−</button>
+          <button type="button" className="op-pill" title="Zoom in escala rotação" onClick={() => setYScaleFactor((f) => Math.max(0.25, f * 0.7))}>+</button>
+          <button type="button" className="op-pill" title="Zoom out escala rotação" onClick={() => setYScaleFactor((f) => Math.min(3, f * 1.4))}>−</button>
           {yScaleFactor !== 1 && (
             <button type="button" className="op-pill" title="Resetar" onClick={() => setYScaleFactor(1)}>↺</button>
           )}
         </div>
       </div>
+
       <div className="op-risk-grid">
-        {/* Col 1: Gauge + 5-asset table side by side */}
-        <div className="op-risk-gauge-row">
-          <div
-            style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 96 }}
-            title={roro.absorption_ratio != null ? `β EWMA vs SPX · Absorption Ratio: ${Math.round(roro.absorption_ratio * 100)}%` : undefined}
-          >
-            <svg viewBox="0 0 140 84" style={{ width: 96, height: 60 }}>
-              <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
-              <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
-              <path d="M 90 20 A 56 56 0 0 1 126 72" fill="none" stroke="#22c55e" strokeWidth="8" strokeLinecap="round" />
-              <g transform={`translate(70, 72) rotate(${angle})`}>
-                <line x1="0" y1="0" x2="0" y2="-44" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
-                <circle cx="0" cy="0" r="3.5" fill="#3b82f6" />
-              </g>
-            </svg>
-            <div style={{ fontSize: 11, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
-              {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
+        {/* Panel 1: Risk-on / Risk-off (-100..+100 gauge + 5-asset contributions) */}
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "auto" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
+            <span>Risk-on / Risk-off</span>
+            <span className="op-badge ok">{state.stream.ws_connected ? "AO VIVO" : "REAL"}</span>
+          </div>
+          <div className="op-risk-gauge-row" style={{ background: "transparent", border: "none", padding: 0 }}>
+            <div
+              style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 92 }}
+              title={roro.absorption_ratio != null ? `β EWMA vs SPX · AR ${Math.round(roro.absorption_ratio * 100)}%` : undefined}
+            >
+              <svg viewBox="0 0 140 84" style={{ width: 92, height: 58 }}>
+                <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
+                <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
+                <path d="M 90 20 A 56 56 0 0 1 126 72" fill="none" stroke="#22c55e" strokeWidth="8" strokeLinecap="round" />
+                <g transform={`translate(70, 72) rotate(${angle})`}>
+                  <line x1="0" y1="0" x2="0" y2="-44" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
+                  <circle cx="0" cy="0" r="3.5" fill="#3b82f6" />
+                </g>
+              </svg>
+              <div className={scoreCls} style={{ fontSize: 11.5, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
+                {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
+              </div>
+              {roro.score_15m != null && roro.score_d1 != null && (
+                <div className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", marginTop: 1 }}>
+                  15m {roro.score_15m >= 0 ? `+${roro.score_15m}` : roro.score_15m} · D1 {roro.score_d1 >= 0 ? `+${roro.score_d1}` : roro.score_d1}
+                </div>
+              )}
             </div>
-          </div>
 
-          <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
-            <table className="op-table" style={{ fontSize: 10 }}>
-              <thead>
-                <tr>
-                  <th>Ativo</th>
-                  <th>15m</th>
-                  <th>D1</th>
-                  <th>Pts</th>
-                </tr>
-              </thead>
-              <tbody>
-                {roro.contributions.map((c) => (
-                  <tr
-                    key={c.asset}
-                    title={
-                      c.beta != null && c.corr != null
-                        ? `${c.label} · β EWMA vs SPX: ${c.beta.toFixed(2)} · ρ: ${c.corr.toFixed(2)} · peso: ${(c.weight ?? 1).toFixed(2)}`
-                        : c.label
-                    }
-                  >
-                    <td style={{ whiteSpace: "nowrap" }}>{c.label}</td>
-                    <td className={c.z_15m >= 0 ? "op-pos" : "op-neg"}>{c.z_15m.toFixed(2)}σ</td>
-                    <td className={c.z_d1 >= 0 ? "op-pos" : "op-neg"}>{c.z_d1.toFixed(2)}σ</td>
-                    <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                      {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Col 2: Setores do Nasdaq (interactive chart + table) */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", overflow: "auto", minWidth: 0 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", fontSize: 10.5, fontWeight: 700, marginBottom: 4, gap: 6 }}>
-            <span>
-              Setores do Nasdaq{" "}
-              <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>
-                · pesos fixos (~76% NDX) · % desde o fechamento
-                {state.breadth.equities_15m_real === false ? " · 15m aquecendo" : ""}
-              </span>
-            </span>
-            <span className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", whiteSpace: "nowrap" }}>
-              {activeSector ? `${activeSector.sector}: ${activeSector.day_pct >= 0 ? "+" : ""}${activeSector.day_pct.toFixed(2)}%` : `${state.breadth.coverage_weight_pct.toFixed(0)}% índice`}
-            </span>
-          </div>
-          <div className="op-sectors-split">
-            {(() => {
-              const w = 155;
-              const h = 98;
-              const series = state.breadth.sector_series ?? [];
-              const allVals = series.length >= 2
-                ? series.flatMap((pt) => sectors.map((s) => pt.sectors[s.sector] ?? s.day_pct))
-                : sectors.map((s) => s.day_pct);
-              const maxAbs = Math.max(0.25, ...allVals.map((v) => Math.abs(v))) * yScaleFactor;
-              const yOf = (v: number) => Math.max(6, Math.min(h - 6, h / 2 - (v / maxAbs) * (h / 2 - 10)));
-              if (series.length < 2) {
-                const rowH = Math.max(12, Math.floor((h - 14) / Math.max(sectors.length, 1)));
-                return (
-                  <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 98, cursor: "crosshair" }}>
-                    <line x1={w / 2} y1="4" x2={w / 2} y2={h - 4} stroke="#233044" strokeDasharray="3,3" />
-                    <text x="4" y={h - 2} fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">-{maxAbs.toFixed(1)}%</text>
-                    <text x={w / 2} y={h - 2} textAnchor="middle" fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">0%</text>
-                    <text x={w - 4} y={h - 2} textAnchor="end" fill="#64748b" fontSize="7" fontFamily="JetBrains Mono">+{maxAbs.toFixed(1)}%</text>
-                    {sectors.map((s, idx) => {
-                      const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
-                      const dimmed = focusSector && focusSector !== s.sector;
-                      const cy = 8 + idx * rowH;
-                      const bw = Math.min(w * 0.44, (Math.abs(s.day_pct) / maxAbs) * (w * 0.44));
-                      const bx = s.day_pct >= 0 ? w / 2 : w / 2 - bw;
-                      return (
-                        <g
-                          key={s.sector}
-                          style={{ opacity: dimmed ? 0.25 : 1, cursor: "pointer" }}
-                          onMouseEnter={() => setFocusSector(s.sector)}
-                          onMouseLeave={() => setFocusSector(null)}
-                        >
-                          <rect x={bx} y={cy} width={Math.max(2, bw)} height={Math.max(6, rowH - 5)} rx="2" fill={col} />
-                        </g>
-                      );
-                    })}
-                  </svg>
-                );
-              }
-              return (
-                <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: 98, cursor: "crosshair" }}>
-                  <line x1="0" y1={h / 2} x2={w} y2={h / 2} stroke="#233044" strokeDasharray="3,3" />
-                  <text x="2" y="10" fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">+{maxAbs.toFixed(1)}%</text>
-                  <text x="2" y={h / 2 - 2} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">0%</text>
-                  <text x="2" y={h - 3} fill="#64748b" fontSize="7.5" fontFamily="JetBrains Mono">-{maxAbs.toFixed(1)}%</text>
-                  {sectors.map((s) => {
-                    const col = SECTOR_COLORS[s.sector] ?? "#94a3b8";
-                    const dimmed = focusSector && focusSector !== s.sector;
-                    const pts = series
-                      .map((pt, idx) => {
-                        const x = (idx / Math.max(series.length - 1, 1)) * (w - 8) + 2;
-                        const val = pt.sectors[s.sector] ?? s.day_pct;
-                        return `${x.toFixed(1)},${yOf(val).toFixed(1)}`;
-                      })
-                      .join(" ");
+            <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
+              <table className="op-table" style={{ fontSize: 9.5 }}>
+                <tbody>
+                  {roro.contributions.map((c) => {
+                    const barPct = Math.min(100, (Math.abs(c.contribution) / 20) * 100);
+                    const p15 = c.pct_15m ?? 0;
+                    const pd1 = c.pct_d1 ?? 0;
                     return (
-                      <g
-                        key={s.sector}
-                        style={{ opacity: dimmed ? 0.25 : 1, cursor: "pointer" }}
-                        onMouseEnter={() => setFocusSector(s.sector)}
-                        onMouseLeave={() => setFocusSector(null)}
+                      <tr
+                        key={c.asset}
+                        title={
+                          c.beta != null && c.corr != null
+                            ? `${c.label} · 15m ${c.z_15m.toFixed(2)}σ · D1 ${c.z_d1.toFixed(2)}σ · β ${c.beta.toFixed(2)} · ρ ${c.corr.toFixed(2)}`
+                            : c.label
+                        }
                       >
-                        <polyline fill="none" stroke={col} strokeWidth={focusSector === s.sector ? "2.4" : "1.5"} points={pts} />
-                        <circle cx={w - 6} cy={yOf(s.day_pct)} r={focusSector === s.sector ? "3.2" : "2.2"} fill={col} />
-                      </g>
+                        <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{c.label}</td>
+                        <td className={p15 >= 0 ? "op-pos" : "op-neg"} style={{ whiteSpace: "nowrap" }}>
+                          {p15 >= 0 ? `+${p15.toFixed(2)}%` : `${p15.toFixed(2)}%`}
+                        </td>
+                        <td className={pd1 >= 0 ? "op-pos" : "op-neg"} style={{ whiteSpace: "nowrap" }}>
+                          {pd1 >= 0 ? `+${pd1.toFixed(2)}%` : `${pd1.toFixed(2)}%`}
+                        </td>
+                        <td style={{ width: 28 }}>
+                          <div style={{ height: 4, background: "#141c2b", borderRadius: 2, overflow: "hidden" }}>
+                            <div
+                              style={{
+                                width: `${barPct}%`,
+                                height: "100%",
+                                background: c.contribution >= 0 ? "#22c55e" : "#ef4444",
+                              }}
+                            />
+                          </div>
+                        </td>
+                        <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700, textAlign: "right" }}>
+                          {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
+                        </td>
+                      </tr>
                     );
                   })}
-                </svg>
-              );
-            })()}
-            <table className="op-table">
-              <thead>
-                <tr>
-                  <th>Setor</th>
-                  <th>DIA</th>
-                  <th>15M</th>
-                  <th style={{ whiteSpace: "nowrap" }}>= PTS NQ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sectors.map((s) => (
-                  <tr
-                    key={s.sector}
-                    onMouseEnter={() => setFocusSector(s.sector)}
-                    onMouseLeave={() => setFocusSector(null)}
-                    style={{ background: focusSector === s.sector ? "#151f30" : undefined, cursor: "pointer" }}
-                  >
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <span style={{ color: SECTOR_COLORS[s.sector] ?? "#94a3b8", marginRight: 5 }}>●</span>
-                      {s.sector}
-                    </td>
-                    <td className={s.day_pct >= 0 ? "op-pos" : "op-neg"}>
-                      {s.day_pct >= 0 ? `+${s.day_pct.toFixed(2)}%` : `${s.day_pct.toFixed(2)}%`}
-                    </td>
-                    <td className={s.m15_pct >= 0 ? "op-pos" : "op-neg"}>
-                      {s.m15_pct >= 0 ? `+${s.m15_pct.toFixed(2)}%` : `${s.m15_pct.toFixed(2)}%`}
-                    </td>
-                    <td className={s.pts_nq >= 0 ? "op-pos" : "op-neg"}>
-                      {s.pts_nq >= 0 ? `+${s.pts_nq.toFixed(0)}` : s.pts_nq.toFixed(0)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div style={{ fontSize: 10, paddingTop: 4, borderTop: "1px solid #182131" }} className="op-muted">
-            soma dos 5 setores = <strong className={total_pts_nq >= 0 ? "op-pos" : "op-neg"}>{total_pts_nq >= 0 ? `+${total_pts_nq.toFixed(0)}` : total_pts_nq.toFixed(0)} pts</strong>
-            {" · "}M15 = <strong className={totalM15Pts >= 0 ? "op-pos" : "op-neg"}>{totalM15Pts >= 0 ? `+${totalM15Pts.toFixed(0)}` : totalM15Pts.toFixed(0)} pts</strong> desde o fechamento das ações
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
 
-        {/* Col 3: Megacaps */}
+        {/* Panel 2: Semis × NQ */}
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "hidden" }}>
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
+              <span style={{ fontSize: 10.5, fontWeight: 700 }}>Semis × NQ</span>
+              <span className="op-muted" style={{ fontSize: 8.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                NVDA·AVGO·AMD·MU·ASML − NQ
+              </span>
+            </div>
+            <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", marginTop: 3 }}>
+              <span className="op-muted">15m </span>
+              <span className={semisM15 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                {semisM15 >= 0 ? `+${semisM15.toFixed(2)}` : semisM15.toFixed(2)} p.p.
+              </span>
+              <span className="op-muted" style={{ marginLeft: 8 }}>D1 </span>
+              <span className={semisD1 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                {semisD1 >= 0 ? `+${semisD1.toFixed(2)}` : semisD1.toFixed(2)} p.p.
+              </span>
+            </div>
+          </div>
+          <RotationSpark series={semis_vs_nq?.series ?? []} yScaleFactor={yScaleFactor} />
+        </div>
+
+        {/* Panel 3: Megacaps × NQ */}
+        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "hidden" }}>
+          <div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
+              <span style={{ fontSize: 10.5, fontWeight: 700 }}>Megacaps × NQ</span>
+              <span className="op-muted" style={{ fontSize: 8.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                média das 8 − NQ · p.p.
+              </span>
+            </div>
+            <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", marginTop: 3 }}>
+              <span className="op-muted">15m </span>
+              <span className={megaM15 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                {megaM15 >= 0 ? `+${megaM15.toFixed(2)}` : megaM15.toFixed(2)} p.p.
+              </span>
+              <span className="op-muted" style={{ marginLeft: 8 }}>D1 </span>
+              <span className={megaD1 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                {megaD1 >= 0 ? `+${megaD1.toFixed(2)}` : megaD1.toFixed(2)} p.p.
+              </span>
+            </div>
+          </div>
+          <RotationSpark series={megacaps_vs_nq?.series ?? []} yScaleFactor={yScaleFactor} />
+        </div>
+
+        {/* Panel 4: Megacaps (DIA % + 15m %) */}
         <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0, overflow: "auto" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700, gap: 6 }}>
-            <span>Megacaps <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>· variação · só no pregão regular · % desde o fechamento</span></span>
+            <span>
+              Megacaps{" "}
+              <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>
+                · % desde o fechamento
+              </span>
+            </span>
             <span style={{ whiteSpace: "nowrap" }}>
               <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 12px", overflowY: "auto" }}>
-            {megacaps.items.map((m) => (
-              <div
-                key={m.ticker}
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 6,
-                  fontSize: 10.5,
-                  fontFamily: "JetBrains Mono",
-                  padding: "3px 0",
-                  borderBottom: "1px solid #141c2b",
-                }}
-              >
-                <span style={{ fontWeight: 700 }}>{m.ticker}</span>
-                <span className={m.change_pct >= 0 ? "op-pos" : "op-neg"}>
-                  {m.change_pct >= 0 ? `+${m.change_pct.toFixed(2)}%` : `${m.change_pct.toFixed(2)}%`}
-                </span>
-              </div>
-            ))}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px", overflowY: "auto" }}>
+            {megacaps.items.map((m) => {
+              const m15 = m.m15_pct ?? 0;
+              return (
+                <div
+                  key={m.ticker}
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                    gap: 4,
+                    fontSize: 10,
+                    fontFamily: "JetBrains Mono",
+                    padding: "3px 0",
+                    borderBottom: "1px solid #141c2b",
+                  }}
+                >
+                  <span style={{ fontWeight: 700 }}>{m.ticker}</span>
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    <span className={m.change_pct >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
+                      {m.change_pct >= 0 ? `+${m.change_pct.toFixed(2)}%` : `${m.change_pct.toFixed(2)}%`}
+                    </span>
+                    <span className="op-muted" style={{ fontSize: 8.5, marginLeft: 4 }}>
+                      15m {m15 >= 0 ? `+${m15.toFixed(2)}%` : `${m15.toFixed(2)}%`}
+                    </span>
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

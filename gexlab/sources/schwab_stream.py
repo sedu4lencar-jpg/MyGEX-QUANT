@@ -229,6 +229,27 @@ class HybridMarketState:
         self.spot_sources["NQ"] = "demo"
         self.spot_sources["ES"] = "demo"
         self.equities_15m_real = True
+        self.sector_history = []
+        base_semis = 0.0
+        base_mega = 0.0
+        if self.cfg.get("sectors", {}).get("Semis"):
+            sw = self.cfg["sectors"]["Semis"]
+            base_semis = sum(w * self.equities_day.get(t, 0.0) for t, w in sw.items()) / max(sum(sw.values()), 1e-6) * 100.0
+        megas = self.cfg.get("megacaps", [])
+        if megas:
+            base_mega = (sum(self.equities_day.get(t, 0.0) for t in megas) / len(megas)) * 100.0
+        ndx_d = ((self.spots.get("NDX", 21240.0) / max(self.prev_close.get("NDX", 21145.0), 1e-6)) - 1.0) * 100.0
+        s_spread = base_semis - ndx_d
+        m_spread = base_mega - ndx_d
+        for idx_s in range(29, 0, -1):
+            t_pt = (now - timedelta(minutes=idx_s)).isoformat()
+            frac = (30 - idx_s) / 30.0
+            self.sector_history.append({
+                "ts": t_pt,
+                "sectors": {},
+                "semis_vs_nq": round(s_spread * frac + float(rng.normal(0, 0.04)), 3),
+                "megacaps_vs_nq": round(m_spread * frac + float(rng.normal(0, 0.03)), 3),
+            })
         self._record_sector_snapshot_locked(now.isoformat())
 
     def _build_synthetic_chain(self, ticker: str) -> dict[str, OptionRecord]:
@@ -553,7 +574,7 @@ class HybridMarketState:
             self._record_sector_snapshot_locked(now_utc.isoformat())
 
     def _record_sector_snapshot_locked(self, now_iso: str | None = None) -> None:
-        """Record a real timestamped sector-return snapshot (caller holds _lock)."""
+        """Record a real timestamped sector-return & rotation-vs-NQ snapshot (caller holds _lock)."""
         if not self.equities_day:
             return
         iso = now_iso or datetime.now(timezone.utc).isoformat()
@@ -564,7 +585,28 @@ class HybridMarketState:
             if w_sum > 0:
                 r_day = sum(w * float(self.equities_day.get(t, 0.0)) for t, w in weights.items()) / w_sum
                 vals[s_name] = round(r_day * 100.0, 3)
-        pt = {"ts": iso, "sectors": vals}
+
+        ndx_s = float(self.spots.get("NDX", 0.0))
+        ndx_p = float(self.prev_close.get("NDX", 0.0))
+        if ndx_p <= 0:
+            ndx_s = float(self.spots.get("QQQ", 0.0))
+            ndx_p = float(self.prev_close.get("QQQ", 0.0))
+        ndx_day_pct = ((ndx_s / ndx_p) - 1.0) * 100.0 if (ndx_s > 0 and ndx_p > 0) else 0.0
+
+        semis_day_pct = vals.get("Semis", 0.0)
+        megas = self.cfg.get("megacaps") or []
+        mega_day_pct = (
+            (sum(float(self.equities_day.get(t, 0.0)) for t in megas) / len(megas)) * 100.0
+            if megas
+            else 0.0
+        )
+
+        pt = {
+            "ts": iso,
+            "sectors": vals,
+            "semis_vs_nq": round(semis_day_pct - ndx_day_pct, 3),
+            "megacaps_vs_nq": round(mega_day_pct - ndx_day_pct, 3),
+        }
         min_pfx = iso[:16]
         if self.sector_history and str(self.sector_history[-1].get("ts", ""))[:16] == min_pfx:
             self.sector_history[-1] = pt

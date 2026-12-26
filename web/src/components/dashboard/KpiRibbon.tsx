@@ -137,7 +137,7 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
       <div className="op-kpi-card">
         <div className="op-kpi-label">
           <span>Risk-on / Risk-off</span>
-          <span className={`op-badge ${kpis.roro.score >= 2 ? "ok" : kpis.roro.score <= -2 ? "on" : "warn"}`}>
+          <span className={`op-badge ${kpis.roro.regime === "Risk-on" ? "ok" : kpis.roro.regime === "Risk-off" ? "on" : "warn"}`}>
             {kpis.roro.regime}
           </span>
         </div>
@@ -146,7 +146,9 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           <span style={{ fontSize: 12 }} className="op-muted">{kpis.roro.regime}</span>
         </div>
         <div className="op-kpi-sub" title={kpis.roro.absorption_ratio != null ? `β EWMA · AR ${Math.round(kpis.roro.absorption_ratio * 100)}% (PCA acoplamento)` : undefined}>
-          {kpis.roro.regime === "Risk-on"
+          {kpis.roro.score_15m != null && kpis.roro.score_d1 != null
+            ? `15m ${kpis.roro.score_15m >= 0 ? `+${kpis.roro.score_15m}` : kpis.roro.score_15m} · D1 ${kpis.roro.score_d1 >= 0 ? `+${kpis.roro.score_d1}` : kpis.roro.score_d1}${kpis.roro.direction ? ` · ${kpis.roro.direction}` : ""}`
+            : kpis.roro.regime === "Risk-on"
             ? "apetite a risco"
             : kpis.roro.regime === "Risk-off"
             ? "aversão a risco"
@@ -166,8 +168,8 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
           p.p.
         </div>
         <div className="op-kpi-sub">
-          {kpis.ndx_pct != null && kpis.spx_pct != null
-            ? `NDX ${kpis.ndx_pct >= 0 ? "+" : ""}${kpis.ndx_pct.toFixed(2)}% · SPX ${kpis.spx_pct >= 0 ? "+" : ""}${kpis.spx_pct.toFixed(2)}% · VIX ${kpis.vix_last != null ? kpis.vix_last.toFixed(2) : "—"}`
+          {kpis.tech_leadership_15m_pp != null && kpis.tech_leadership_5m_pp != null
+            ? `15m ${kpis.tech_leadership_15m_pp >= 0 ? "+" : ""}${kpis.tech_leadership_15m_pp.toFixed(2)} · 5m ${kpis.tech_leadership_5m_pp >= 0 ? "+" : ""}${kpis.tech_leadership_5m_pp.toFixed(2)} · VIX ${kpis.vix_last != null ? kpis.vix_last.toFixed(2) : "—"}${kpis.vix_day_pct != null ? ` (${kpis.vix_day_pct >= 0 ? "+" : ""}${kpis.vix_day_pct.toFixed(1)}%)` : ""}`
             : leadDesc}
         </div>
       </div>

@@ -60,7 +60,7 @@ export default function NasdaqHeatmap({ state }: Props) {
         <span className="op-muted" style={{ fontFamily: "JetBrains Mono", fontSize: 10 }}>
           {hovered
             ? `${hovered.ticker} (${hovered.sector}) · peso ${hovered.weight.toFixed(1)}% · ${hovered.change_pct >= 0 ? "+" : ""}${hovered.change_pct.toFixed(2)}%`
-            : `${state.breadth.coverage_weight_pct.toFixed(0)}% do índice`}
+            : `${state.breadth.coverage_weight_pct.toFixed(0)}% do índice${state.breadth.weighted_avg_pct != null ? ` · média ponderada ${state.breadth.weighted_avg_pct >= 0 ? "+" : ""}${state.breadth.weighted_avg_pct.toFixed(2)}%` : ""}`}
         </span>
       </div>
 
