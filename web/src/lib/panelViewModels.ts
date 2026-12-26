@@ -501,8 +501,15 @@ export function buildPanelViewModel(
         : null,
   };
 
+  const liveFlip = k?.flip_live ?? lv?.gamma_flip ?? null;
+  const pubFlip = k?.flip_pub ?? null;
+  const flipDist = spot != null && liveFlip != null ? spot - liveFlip : k?.flip_dist_live ?? null;
+  const flipDeltaPub = liveFlip != null && pubFlip != null ? liveFlip - pubFlip : null;
+
   const isPositiveGamma =
-    k?.regime === "+GAMMA" || (k?.net_gex ?? 0) > 0 || (spot != null && k?.flip_live != null && spot >= k.flip_live);
+    spot != null && liveFlip != null
+      ? spot >= liveFlip
+      : k?.regime === "+GAMMA" || (k?.net_gex ?? 0) > 0;
 
   const regime: KpiRegimeVM = {
     header: "REGIME DE GAMMA",
@@ -513,10 +520,12 @@ export function buildPanelViewModel(
       : "acelerador · movimentos tendem a se estender",
   };
 
-  const liveFlip = k?.flip_live ?? lv?.gamma_flip ?? null;
-  const pubFlip = k?.flip_pub ?? null;
-  const flipDist = k?.flip_dist_live ?? (spot != null && liveFlip != null ? spot - liveFlip : null);
-  const flipDeltaPub = liveFlip != null && pubFlip != null ? liveFlip - pubFlip : null;
+  const flipPosWord =
+    spot != null && liveFlip != null
+      ? spot >= liveFlip
+        ? "abaixo do preço"
+        : "acima do preço"
+      : "—";
 
   const flipDistVM: KpiFlipDistVM = {
     header: "DISTÂNCIA AO FLIP",
@@ -524,7 +533,7 @@ export function buildPanelViewModel(
     valueTone: (flipDist ?? 0) >= 0 ? "up" : "down",
     subline:
       liveFlip != null
-        ? `zero gamma ${formatPrice(liveFlip, unit)} ${(flipDist ?? 0) >= 0 ? "acima" : "abaixo"} · pub. ${formatPrice(pubFlip, unit)} (${formatSignedPts(flipDeltaPub)})`
+        ? `zero gamma ${formatPrice(liveFlip, unit)} ${flipPosWord} · pub. ${formatPrice(pubFlip, unit)} (${formatSignedPts(flipDeltaPub)})`
         : "zero gamma sem feed · pub. —",
   };
 

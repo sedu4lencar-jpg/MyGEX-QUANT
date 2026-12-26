@@ -99,14 +99,7 @@ export default function RiskSectorsMegacaps({ state }: { state: DashboardState }
         </span>
       </div>
 
-      <div
-        className="op-risk-grid"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "28fr 40fr 32fr",
-          gap: "8px",
-        }}
-      >
+      <div className="op-risk-grid">
         {/* Coluna 1 — Risk-on / Risk-off */}
         <div
           style={{

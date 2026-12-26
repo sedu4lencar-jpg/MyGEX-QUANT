@@ -37,16 +37,9 @@ export function KpiRibbon({
   );
 
   return (
-    <div
-      className="op-kpi-ribbon"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(6, minmax(0, 1fr))",
-        gap: "8px",
-      }}
-    >
+    <div className="op-kpi-ribbon">
       {/* Card 1 — Preço do Ativo */}
-      <div className="op-kpi-card" style={{ background: "var(--bg-card)", border: "var(--border-subtle)", borderRadius: "6px", padding: "10px 12px" }}>
+      <div className="op-kpi-card" style={{ minWidth: 0, background: "var(--bg-card)", border: "var(--border-subtle)", borderRadius: "6px", padding: "10px 12px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", marginBottom: "4px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", minWidth: 0 }}>
             <span style={{ fontSize: "10px", textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-secondary)", whiteSpace: "nowrap" }}>

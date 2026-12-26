@@ -57,11 +57,11 @@ function usePresentMode(): [boolean, () => void] {
 function Mark() {
   return (
     <svg className="logo-mark" viewBox="0 0 18 18" aria-hidden>
-      <rect x="9" y="2" width="8" height="3" fill="#78D202" />
-      <rect x="9" y="7.5" width="4.5" height="3" fill="#78D202" />
-      <rect x="2" y="7.5" width="7" height="3" fill="#7E23D3" />
-      <rect x="4.5" y="13" width="4.5" height="3" fill="#7E23D3" />
-      <rect x="8.5" y="0.5" width="1" height="17" fill="#FFFFFF" />
+      <rect x="9" y="2" width="8" height="3" fill="#14b8a6" />
+      <rect x="9" y="7.5" width="4.5" height="3" fill="#14b8a6" />
+      <rect x="2" y="7.5" width="7" height="3" fill="#7d8897" />
+      <rect x="4.5" y="13" width="4.5" height="3" fill="#7d8897" />
+      <rect x="8.5" y="0.5" width="1" height="17" fill="#e6edf3" />
     </svg>
   );
 }

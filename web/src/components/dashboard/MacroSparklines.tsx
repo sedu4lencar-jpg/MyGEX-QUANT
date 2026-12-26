@@ -238,14 +238,7 @@ export default function MacroSparklines({
         </div>
       </div>
 
-      <div
-        className="op-spark-grid"
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(5, minmax(0, 1fr))",
-          gap: "8px",
-        }}
-      >
+      <div className="op-spark-grid">
         {cards.map((card) => (
           <SparkCard key={card.key} card={card} />
         ))}

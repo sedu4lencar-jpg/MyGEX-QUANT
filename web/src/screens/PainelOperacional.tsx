@@ -592,25 +592,8 @@ export default function PainelOperacional({
       </button>
     ) : null;
 
-  const livePriceView =
-    globalUnit === "MNQ" || globalUnit === "NQ" || globalUnit === "MES" || globalUnit === "ES" ? "futures" : "index";
-
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      {visibility.showLiveMap && (
-        <LiveMap
-          initialTicker={ticker}
-          onTicker={onTicker ?? (() => {})}
-          priceView={livePriceView}
-          onPriceViewChange={(pv) => {
-            if (pv === "futures") {
-              setAllPanelUnits(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
-            } else {
-              setAllPanelUnits(ticker);
-            }
-          }}
-        />
-      )}
       <div className={`op-dashboard ${customizing ? "customizing" : ""}`} ref={containerRef as React.RefObject<HTMLDivElement>}>
         <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 6, marginBottom: 6 }}>
           {customizing && (
@@ -776,6 +759,18 @@ export default function PainelOperacional({
 
             {activeTab === "extras" ? (
               <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                <LiveMap
+                  initialTicker={ticker}
+                  onTicker={onTicker ?? (() => {})}
+                  priceView={globalUnit === "MNQ" || globalUnit === "NQ" || globalUnit === "MES" || globalUnit === "ES" ? "futures" : "index"}
+                  onPriceViewChange={(pv) => {
+                    if (pv === "futures") {
+                      setAllPanelUnits(ticker === "SPY" || ticker === "SPX" ? "MES" : "MNQ");
+                    } else {
+                      setAllPanelUnits(ticker);
+                    }
+                  }}
+                />
                 <GexByExpiryMatrix
                   state={panelStates.expiry_matrix}
                   unit={getPanelUnit("expiry_matrix")}
