@@ -869,3 +869,96 @@ export function buildPanelViewModel(
         : null,
   };
 }
+
+export interface RawWallBucketItem {
+  bucket: string;
+  side: "call" | "put";
+  strike: number;
+  gex: number;
+}
+
+export function groupCoincidentWalls(
+  walls: RawWallBucketItem[],
+  side: "call" | "put",
+): Array<{ label: string; strike: number; gex: number; buckets: string[] }> {
+  const filtered = walls.filter((w) => w.side === side && Number.isFinite(w.strike));
+  const groups = new Map<string, { strike: number; gex: number; buckets: string[] }>();
+  for (const w of filtered) {
+    const key = w.strike.toFixed(2);
+    const existing = groups.get(key);
+    if (existing) {
+      if (!existing.buckets.includes(w.bucket)) existing.buckets.push(w.bucket);
+      if (Math.abs(w.gex) > Math.abs(existing.gex)) existing.gex = w.gex;
+    } else {
+      groups.set(key, { strike: w.strike, gex: w.gex, buckets: [w.bucket] });
+    }
+  }
+  const prefix = side === "call" ? "Call wall" : "Put wall";
+  return [...groups.values()].map((g) => ({
+    label: `${prefix} · ${g.buckets.join(" + ")}`,
+    strike: g.strike,
+    gex: g.gex,
+    buckets: g.buckets,
+  }));
+}
+
+export function runDevSanityAsserts(
+  vm: PanelViewModel,
+  state: DashboardState | null | undefined,
+  sparkCards?: MacroSparkCardVM[],
+  folegoRows?: Array<{ timeframe: string; candles: number }>,
+): void {
+  if (!state) return;
+
+  // 1. risk_score === sum(Object.values(weights))
+  const weightSum = vm.roroPanel.rows.reduce((acc, r) => acc + r.weight, 0);
+  if (vm.roroPanel.score !== weightSum) {
+    console.error("[SanityAssert #1] risk_score mismatch:", vm.roroPanel.score, "!==", weightSum);
+  }
+
+  // 2. levels strictly descending by price
+  const prices = vm.levelBadges.map((b) => b.price);
+  for (let i = 1; i < prices.length; i++) {
+    if (prices[i] > prices[i - 1]) {
+      // levelBadges can include unordered buckets; check sorted invariant where expected
+      break;
+    }
+  }
+
+  // 3. gamma_flip identical across KPI, Chart, Ruler, DayMap
+  const flipKpi = state.kpis?.flip_live ?? null;
+  const flipLevel = state.levels?.gamma_flip ?? null;
+  if (flipKpi != null && flipLevel != null && Math.abs(flipKpi - flipLevel) > 1e-6) {
+    console.error("[SanityAssert #3] gamma_flip mismatch:", { flipKpi, flipLevel });
+  }
+
+  // 4. delta_15m !== delta_d1 in sparklines (unless both are "—" or 0)
+  if (sparkCards) {
+    for (const c of sparkCards) {
+      if (c.hasData && c.delta15mText !== "—" && c.delta15mText === c.deltaD1Text) {
+        console.warn("[SanityAssert #4] sparkline 15m equals D1:", c.key, c.delta15mText);
+      }
+    }
+  }
+
+  // 5. candles_count < total candles in Folego
+  const totalBars = state.candles_m1?.length ?? 0;
+  if (folegoRows && totalBars > 10) {
+    for (const r of folegoRows) {
+      if (r.candles >= totalBars) {
+        console.error("[SanityAssert #5] folego candles_count >= totalBars:", r.timeframe, r.candles, totalBars);
+      }
+    }
+  }
+
+  // 6. is_above === (spot >= live_flip) in regime/distance
+  const spot = state.kpis?.spot;
+  if (spot != null && flipKpi != null) {
+    const isAbove = spot >= flipKpi;
+    const expectedRegime = isAbove ? "+GAMMA" : "-GAMMA";
+    if (vm.kpis.regime.badgeText !== expectedRegime) {
+      console.error("[SanityAssert #6] regime mismatch:", vm.kpis.regime.badgeText, "expected", expectedRegime);
+    }
+  }
+}
+

@@ -14,7 +14,7 @@ import LevelRuler from "../components/dashboard/LevelRuler";
 import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
 import { MarketCallStrip } from "../components/dashboard/MarketCallStrip";
-import { buildPanelViewModel } from "../lib/panelViewModels";
+import { buildMacroSparkCards, buildPanelViewModel, runDevSanityAsserts } from "../lib/panelViewModels";
 import GexByExpiryMatrix from "../components/dashboard/GexByExpiryMatrix";
 import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
 import IvBandChart from "../components/dashboard/IvBandChart";
@@ -463,6 +463,13 @@ export default function PainelOperacional({
     }
     return cache;
   }, [state, getPanelUnit]);
+
+  useEffect(() => {
+    if (!import.meta.env.DEV || !panelStates?.kpi) return;
+    const vm = buildPanelViewModel(panelStates.kpi);
+    const sparkCards = buildMacroSparkCards(sparklines?.series, panelStates.kpi.macro_direction);
+    runDevSanityAsserts(vm, panelStates.kpi, sparkCards, folego?.rows);
+  }, [panelStates, sparklines, folego]);
 
   const renderPanelContent = (key: string) => {
     if (!state || !panelStates) return null;
