@@ -1,292 +1,377 @@
-import { useState } from "react";
+import { useMemo } from "react";
 import type { DashboardState } from "../../api/dashboardTypes";
+import { buildPanelViewModel, type SemanticTone } from "../../lib/panelViewModels";
 
-interface Props {
-  state: DashboardState;
+function toneColor(tone: SemanticTone): string {
+  switch (tone) {
+    case "up":
+      return "var(--color-up)";
+    case "down":
+      return "var(--color-down)";
+    case "amber":
+      return "var(--color-amber)";
+    case "teal":
+      return "var(--color-teal)";
+    case "vol":
+      return "var(--color-vol-wall)";
+    default:
+      return "var(--color-neutral)";
+  }
 }
 
-function RotationSpark({
-  series,
-  yScaleFactor,
+function SemicircleGauge({
+  needleAngleDeg,
+  score,
+  classification,
+  tone,
 }: {
-  series: Array<{ ts: string; value: number }>;
-  yScaleFactor: number;
+  needleAngleDeg: number;
+  score: number;
+  classification: string;
+  tone: SemanticTone;
 }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const w = 190;
-  const h = 76;
-
-  if (series.length < 2) {
-    return (
-      <div className="op-muted" style={{ fontSize: 10, height: h, display: "flex", alignItems: "center" }}>
-        Aguardando série intradiária...
-      </div>
-    );
-  }
-
-  const vals = series.map((p) => p.value);
-  const minV = Math.min(0, ...vals);
-  const maxV = Math.max(0, ...vals);
-  const spanBase = Math.max(Math.abs(maxV - minV), 0.15);
-  const pad = spanBase * 0.12 * yScaleFactor;
-  const lo = minV - pad;
-  const hi = maxV + pad;
-  const span = Math.max(hi - lo, 0.1);
-
-  const xOf = (idx: number) => 4 + (idx / Math.max(vals.length - 1, 1)) * (w - 8);
-  const yOf = (v: number) => Math.max(5, Math.min(h - 5, h - 5 - ((v - lo) / span) * (h - 10)));
-  const zeroY = yOf(0);
-  const lastVal = vals[vals.length - 1];
-  const color = lastVal >= 0 ? "#22c55e" : "#ef4444";
-  const pts = vals.map((v, idx) => `${xOf(idx).toFixed(1)},${yOf(v).toFixed(1)}`).join(" ");
-
-  const hIdx = hoverIdx != null && hoverIdx >= 0 && hoverIdx < series.length ? hoverIdx : null;
+  const rad = ((needleAngleDeg - 90) * Math.PI) / 180;
+  const cx = 80;
+  const cy = 74;
+  const r = 52;
+  const nx = cx + r * Math.cos(rad);
+  const ny = cy + r * Math.sin(rad);
 
   return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      style={{ width: "100%", height: h, cursor: "crosshair" }}
-      onMouseLeave={() => setHoverIdx(null)}
-      onMouseMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        if (!rect.width) return;
-        const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-        setHoverIdx(Math.round(frac * (series.length - 1)));
-      }}
-    >
-      <line x1="0" y1={zeroY} x2={w} y2={zeroY} stroke="#233044" strokeDasharray="3,3" />
-      <polyline fill="none" stroke={color} strokeWidth="1.6" points={pts} />
-      <circle cx={xOf(vals.length - 1)} cy={yOf(lastVal)} r="2.5" fill={color} />
-      {hIdx != null && (
-        <g>
-          <line x1={xOf(hIdx)} y1="2" x2={xOf(hIdx)} y2={h - 2} stroke="#64748b" strokeDasharray="2,2" />
-          <circle cx={xOf(hIdx)} cy={yOf(vals[hIdx])} r="2.8" fill="#38bdf8" />
-          <rect
-            x={Math.min(w - 58, Math.max(2, xOf(hIdx) - 29))}
-            y="2"
-            width="56"
-            height="13"
-            rx="2"
-            fill="#182131"
-            stroke="#38bdf8"
-            strokeWidth="0.6"
-          />
-          <text
-            x={Math.min(w - 30, Math.max(30, xOf(hIdx)))}
-            y="11"
-            textAnchor="middle"
-            fill="#f8fafc"
-            fontSize="7.5"
-            fontFamily="JetBrains Mono"
-          >
-            {`${vals[hIdx] >= 0 ? "+" : ""}${vals[hIdx].toFixed(2)} p.p.`}
-          </text>
-        </g>
-      )}
-    </svg>
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+      <svg viewBox="0 0 160 88" style={{ width: "148px", height: "82px", overflow: "visible" }}>
+        {/* Red segment (-90 to -27 deg) */}
+        <path
+          d="M 24 74 A 56 56 0 0 1 54.6 24.1"
+          fill="none"
+          stroke="var(--color-down)"
+          strokeWidth="8"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+        {/* Neutral segment (-27 to +27 deg) */}
+        <path
+          d="M 59 22.1 A 56 56 0 0 1 101 22.1"
+          fill="none"
+          stroke="var(--color-neutral)"
+          strokeWidth="8"
+          strokeLinecap="round"
+          opacity="0.55"
+        />
+        {/* Green segment (+27 to +90 deg) */}
+        <path
+          d="M 105.4 24.1 A 56 56 0 0 1 136 74"
+          fill="none"
+          stroke="var(--color-up)"
+          strokeWidth="8"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+        {/* Needle */}
+        <line
+          x1={cx}
+          y1={cy}
+          x2={nx}
+          y2={ny}
+          stroke="var(--text-primary)"
+          strokeWidth="2.2"
+          strokeLinecap="round"
+        />
+        <circle cx={cx} cy={cy} r="4" fill="var(--text-primary)" />
+      </svg>
+      <div className="op-tabular" style={{ fontSize: "14px", fontWeight: 700, color: toneColor(tone), marginTop: "-6px" }}>
+        {score > 0 ? `+${score}` : score} {classification}
+      </div>
+    </div>
   );
 }
 
-export default function RiskSectorsMegacaps({ state }: Props) {
-  const [yScaleFactor, setYScaleFactor] = useState<number>(1);
-  const { roro } = state.kpis;
-  const { megacaps, semis_vs_nq, megacaps_vs_nq } = state.breadth;
-
-  const maxScore = Math.max(Math.abs(roro.max_score || 100), 10);
-  const angle = Math.max(-90, Math.min(90, (roro.score / maxScore) * 90));
-  const scoreCls = roro.regime === "Risk-on" ? "op-pos" : roro.regime === "Risk-off" ? "op-neg" : "op-warn";
-
-  const semisM15 = semis_vs_nq?.m15_pp ?? 0;
-  const semisD1 = semis_vs_nq?.d1_pp ?? 0;
-  const megaM15 = megacaps_vs_nq?.m15_pp ?? 0;
-  const megaD1 = megacaps_vs_nq?.d1_pp ?? 0;
+export default function RiskSectorsMegacaps({ state }: { state: DashboardState }) {
+  const vm = useMemo(() => buildPanelViewModel(state), [state]);
+  const { roroPanel, sectorsPanel, megacapsPanel } = vm;
 
   return (
-    <div className="op-card">
-      <div className="op-card-header">
-        <span className="op-drag-handle">
-          <span className="op-drag-dots">⋮⋮</span> RISCO, SEMIS E MEGACAPS{" "}
-          <span className="op-muted" style={{ fontWeight: 400, textTransform: "none", fontSize: 10 }}>
-            · p.p. = variação de um ativo menos a do outro · acima de zero = o primeiro liderando
-          </span>
+    <section style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+      <div style={{ display: "flex", alignItems: "baseline", gap: "8px", flexWrap: "wrap" }}>
+        <span className="op-section-title">RISCO, SETORES E MEGACAPS</span>
+        <span style={{ fontSize: "10px", color: "var(--text-secondary)" }}>
+          setores = índice sintético das ações do índice que chegam no feed · % desde o fechamento anterior · só no pregão regular
         </span>
-        <div className="op-toolbar-group">
-          <button type="button" className="op-pill" title="Zoom in escala rotação" onClick={() => setYScaleFactor((f) => Math.max(0.25, f * 0.7))}>+</button>
-          <button type="button" className="op-pill" title="Zoom out escala rotação" onClick={() => setYScaleFactor((f) => Math.min(3, f * 1.4))}>−</button>
-          {yScaleFactor !== 1 && (
-            <button type="button" className="op-pill" title="Resetar" onClick={() => setYScaleFactor(1)}>↺</button>
-          )}
-        </div>
       </div>
 
-      <div className="op-risk-grid">
-        {/* Panel 1: Risk-on / Risk-off (-100..+100 gauge + 5-asset contributions) */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "auto" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5, fontWeight: 700, marginBottom: 4 }}>
-            <span>Risk-on / Risk-off</span>
-            <span className="op-badge ok">{state.stream.ws_connected ? "AO VIVO" : "REAL"}</span>
-          </div>
-          <div className="op-risk-gauge-row" style={{ background: "transparent", border: "none", padding: 0 }}>
-            <div
-              style={{ display: "flex", flexDirection: "column", alignItems: "center", minWidth: 92 }}
-              title={roro.absorption_ratio != null ? `β EWMA vs SPX · AR ${Math.round(roro.absorption_ratio * 100)}%` : undefined}
+      <div
+        className="op-risk-grid"
+        style={{
+          display: "grid",
+          gridTemplateColumns: "28fr 40fr 32fr",
+          gap: "8px",
+        }}
+      >
+        {/* Coluna 1 — Risk-on / Risk-off */}
+        <div
+          style={{
+            background: "var(--bg-card)",
+            border: "var(--border-subtle)",
+            borderRadius: "6px",
+            padding: "10px 12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+            <span style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
+              {roroPanel.header}
+            </span>
+            <span
+              className="op-tabular"
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 600,
+                color: toneColor(roroPanel.liveTone),
+                background: `${toneColor(roroPanel.liveTone)}18`,
+                borderRadius: "4px",
+                padding: "1px 6px",
+              }}
             >
-              <svg viewBox="0 0 140 84" style={{ width: 92, height: 58 }}>
-                <path d="M 14 72 A 56 56 0 0 1 126 72" fill="none" stroke="#1e293b" strokeWidth="10" strokeLinecap="round" />
-                <path d="M 14 72 A 56 56 0 0 1 50 20" fill="none" stroke="#ef4444" strokeWidth="8" strokeLinecap="round" />
-                <path d="M 90 20 A 56 56 0 0 1 126 72" fill="none" stroke="#22c55e" strokeWidth="8" strokeLinecap="round" />
-                <g transform={`translate(70, 72) rotate(${angle})`}>
-                  <line x1="0" y1="0" x2="0" y2="-44" stroke="#f8fafc" strokeWidth="2" strokeLinecap="round" />
-                  <circle cx="0" cy="0" r="3.5" fill="#3b82f6" />
-                </g>
-              </svg>
-              <div className={scoreCls} style={{ fontSize: 11.5, fontWeight: 700, fontFamily: "JetBrains Mono" }}>
-                {roro.score >= 0 ? `+${roro.score}` : roro.score} {roro.regime}
+              {roroPanel.liveBadge}
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "10px", alignItems: "center" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center" }}>
+              <SemicircleGauge
+                needleAngleDeg={roroPanel.needleAngleDeg}
+                score={roroPanel.score}
+                classification={roroPanel.classification}
+                tone={roroPanel.tone}
+              />
+              <span className="op-tabular" style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "2px" }}>
+                {roroPanel.subline}
+              </span>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: 0 }}>
+              <div
+                className="op-tabular"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.4fr 0.9fr 0.9fr 1fr 0.7fr",
+                  fontSize: "9px",
+                  color: "var(--text-muted)",
+                  textTransform: "uppercase",
+                }}
+              >
+                <span>ativo</span>
+                <span style={{ textAlign: "right" }}>15m</span>
+                <span style={{ textAlign: "right" }}>D1</span>
+                <span />
+                <span style={{ textAlign: "right" }}>peso</span>
               </div>
-              {roro.score_15m != null && roro.score_d1 != null && (
-                <div className="op-muted" style={{ fontSize: 9, fontFamily: "JetBrains Mono", marginTop: 1 }}>
-                  15m {roro.score_15m >= 0 ? `+${roro.score_15m}` : roro.score_15m} · D1 {roro.score_d1 >= 0 ? `+${roro.score_d1}` : roro.score_d1}
+
+              {roroPanel.rows.map((r) => (
+                <div
+                  key={r.key}
+                  className="op-tabular"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1.4fr 0.9fr 0.9fr 1fr 0.7fr",
+                    alignItems: "center",
+                    fontSize: "10.5px",
+                    gap: "4px",
+                  }}
+                >
+                  <span style={{ color: "var(--text-primary)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {r.label}
+                  </span>
+                  <span style={{ textAlign: "right", color: "var(--text-secondary)" }}>{r.shortDeltaText}</span>
+                  <span style={{ textAlign: "right", color: "var(--text-secondary)" }}>{r.d1DeltaText}</span>
+                  <div style={{ height: "4px", background: "var(--bg-elevated)", borderRadius: "2px", overflow: "hidden" }}>
+                    <div
+                      style={{
+                        width: `${r.barPct}%`,
+                        height: "100%",
+                        background: toneColor(r.tone),
+                      }}
+                    />
+                  </div>
+                  <span style={{ textAlign: "right", fontWeight: 600, color: toneColor(r.tone) }}>
+                    {r.weightText}
+                  </span>
                 </div>
-              )}
-            </div>
-
-            <div style={{ overflow: "auto", flex: 1, minWidth: 0 }}>
-              <table className="op-table" style={{ fontSize: 9.5 }}>
-                <tbody>
-                  {roro.contributions.map((c) => {
-                    const barPct = Math.min(100, (Math.abs(c.contribution) / 20) * 100);
-                    const p15 = c.pct_15m ?? 0;
-                    const pd1 = c.pct_d1 ?? 0;
-                    return (
-                      <tr
-                        key={c.asset}
-                        title={
-                          c.beta != null && c.corr != null
-                            ? `${c.label} · 15m ${c.z_15m.toFixed(2)}σ · D1 ${c.z_d1.toFixed(2)}σ · β ${c.beta.toFixed(2)} · ρ ${c.corr.toFixed(2)}`
-                            : c.label
-                        }
-                      >
-                        <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{c.label}</td>
-                        <td className={p15 >= 0 ? "op-pos" : "op-neg"} style={{ whiteSpace: "nowrap" }}>
-                          {p15 >= 0 ? `+${p15.toFixed(2)}%` : `${p15.toFixed(2)}%`}
-                        </td>
-                        <td className={pd1 >= 0 ? "op-pos" : "op-neg"} style={{ whiteSpace: "nowrap" }}>
-                          {pd1 >= 0 ? `+${pd1.toFixed(2)}%` : `${pd1.toFixed(2)}%`}
-                        </td>
-                        <td style={{ width: 28 }}>
-                          <div style={{ height: 4, background: "#141c2b", borderRadius: 2, overflow: "hidden" }}>
-                            <div
-                              style={{
-                                width: `${barPct}%`,
-                                height: "100%",
-                                background: c.contribution >= 0 ? "#22c55e" : "#ef4444",
-                              }}
-                            />
-                          </div>
-                        </td>
-                        <td className={c.contribution >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700, textAlign: "right" }}>
-                          {c.contribution >= 0 ? `+${c.contribution}` : c.contribution}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              ))}
             </div>
           </div>
         </div>
 
-        {/* Panel 2: Semis × NQ */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "hidden" }}>
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700 }}>Semis × NQ</span>
-              <span className="op-muted" style={{ fontSize: 8.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                NVDA·AVGO·AMD·MU·ASML − NQ
-              </span>
+        {/* Coluna 2 — Setores do Nasdaq */}
+        <div
+          style={{
+            background: "var(--bg-card)",
+            border: "var(--border-subtle)",
+            borderRadius: "6px",
+            padding: "10px 12px",
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "space-between",
+            gap: "6px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+            <div>
+              <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
+                {sectorsPanel.header}
+              </div>
+              <div style={{ fontSize: "9.5px", color: "var(--text-muted)" }}>
+                {sectorsPanel.description}
+              </div>
             </div>
-            <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", marginTop: 3 }}>
-              <span className="op-muted">15m </span>
-              <span className={semisM15 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                {semisM15 >= 0 ? `+${semisM15.toFixed(2)}` : semisM15.toFixed(2)} p.p.
-              </span>
-              <span className="op-muted" style={{ marginLeft: 8 }}>D1 </span>
-              <span className={semisD1 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                {semisD1 >= 0 ? `+${semisD1.toFixed(2)}` : semisD1.toFixed(2)} p.p.
-              </span>
-            </div>
-          </div>
-          <RotationSpark series={semis_vs_nq?.series ?? []} yScaleFactor={yScaleFactor} />
-        </div>
-
-        {/* Panel 3: Megacaps × NQ */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", justifyContent: "space-between", minWidth: 0, overflow: "hidden" }}>
-          <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 4 }}>
-              <span style={{ fontSize: 10.5, fontWeight: 700 }}>Megacaps × NQ</span>
-              <span className="op-muted" style={{ fontSize: 8.5, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                média das 8 − NQ · p.p.
-              </span>
-            </div>
-            <div style={{ fontSize: 10, fontFamily: "JetBrains Mono", marginTop: 3 }}>
-              <span className="op-muted">15m </span>
-              <span className={megaM15 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                {megaM15 >= 0 ? `+${megaM15.toFixed(2)}` : megaM15.toFixed(2)} p.p.
-              </span>
-              <span className="op-muted" style={{ marginLeft: 8 }}>D1 </span>
-              <span className={megaD1 >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                {megaD1 >= 0 ? `+${megaD1.toFixed(2)}` : megaD1.toFixed(2)} p.p.
-              </span>
-            </div>
-          </div>
-          <RotationSpark series={megacaps_vs_nq?.series ?? []} yScaleFactor={yScaleFactor} />
-        </div>
-
-        {/* Panel 4: Megacaps (DIA % + 15m %) */}
-        <div style={{ background: "#0a0f19", border: "1px solid #182131", borderRadius: 6, padding: 8, display: "flex", flexDirection: "column", gap: 6, minWidth: 0, overflow: "auto" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10.5, fontWeight: 700, gap: 6 }}>
-            <span>
-              Megacaps{" "}
-              <span className="op-muted" style={{ fontWeight: 400, fontSize: 9 }}>
-                · % desde o fechamento
-              </span>
-            </span>
-            <span style={{ whiteSpace: "nowrap" }}>
-              <span className="op-pos">{megacaps.up}↑</span> <span className="op-neg">{megacaps.down}↓</span>
+            <span
+              className="op-tabular"
+              style={{
+                fontSize: "9.5px",
+                fontWeight: 600,
+                color: sectorsPanel.marketOpen ? "var(--color-up)" : "var(--text-secondary)",
+                background: sectorsPanel.marketOpen ? "#22c55e18" : "var(--bg-elevated)",
+                border: "var(--border-subtle)",
+                borderRadius: "4px",
+                padding: "1px 6px",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {sectorsPanel.marketStatusLabel}
             </span>
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "4px 10px", overflowY: "auto" }}>
-            {megacaps.items.map((m) => {
-              const m15 = m.m15_pct ?? 0;
-              return (
+
+          {sectorsPanel.closedNotice && (
+            <div style={{ fontSize: "10px", color: "var(--color-amber)" }}>
+              {sectorsPanel.closedNotice}
+            </div>
+          )}
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            <div
+              className="op-tabular"
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1.6fr 0.8fr 0.8fr 0.9fr",
+                fontSize: "9px",
+                color: "var(--text-muted)",
+                textTransform: "uppercase",
+              }}
+            >
+              <span>SETOR</span>
+              <span style={{ textAlign: "right" }}>DIA</span>
+              <span style={{ textAlign: "right" }}>15M</span>
+              <span style={{ textAlign: "right" }}>PTS NQ</span>
+            </div>
+
+            {sectorsPanel.rows.map((s) => (
+              <div
+                key={s.name}
+                className="op-tabular"
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "1.6fr 0.8fr 0.8fr 0.9fr",
+                  alignItems: "center",
+                  fontSize: "11px",
+                }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-primary)" }}>
+                  <span style={{ width: "7px", height: "7px", borderRadius: "999px", background: s.color, flexShrink: 0 }} />
+                  {s.name}
+                </span>
+                <span style={{ textAlign: "right", fontWeight: 600, color: toneColor(s.dayTone) }}>{s.dayPctText}</span>
+                <span style={{ textAlign: "right", color: toneColor(s.m15Tone) }}>{s.m15Text}</span>
+                <span style={{ textAlign: "right", fontWeight: 600, color: toneColor(s.ptsNqTone) }}>{s.ptsNqText}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="op-tabular" style={{ fontSize: "10px", color: "var(--text-secondary)", borderTop: "var(--border-subtle)", paddingTop: "5px" }}>
+            {sectorsPanel.footerText}
+          </div>
+        </div>
+
+        {/* Coluna 3 — Megacaps */}
+        <div
+          style={{
+            background: "var(--bg-card)",
+            border: "var(--border-subtle)",
+            borderRadius: "6px",
+            padding: "10px 12px",
+            display: "flex",
+            flexDirection: "column",
+            gap: "8px",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: "8px" }}>
+            <div>
+              <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>
+                {megacapsPanel.header}
+              </div>
+              <div style={{ fontSize: "9.5px", color: "var(--text-muted)" }}>
+                {megacapsPanel.description}
+              </div>
+            </div>
+            <span className="op-tabular" style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--text-primary)", whiteSpace: "nowrap" }}>
+              {megacapsPanel.counterText}
+            </span>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {megacapsPanel.col1.map((m) => (
                 <div
                   key={m.ticker}
                   style={{
+                    background: "var(--bg-elevated)",
+                    border: "var(--border-subtle)",
+                    borderRadius: "4px",
+                    padding: "5px 8px",
                     display: "flex",
+                    alignItems: "center",
                     justifyContent: "space-between",
-                    alignItems: "baseline",
-                    gap: 4,
-                    fontSize: 10,
-                    fontFamily: "JetBrains Mono",
-                    padding: "3px 0",
-                    borderBottom: "1px solid #141c2b",
                   }}
                 >
-                  <span style={{ fontWeight: 700 }}>{m.ticker}</span>
-                  <span style={{ whiteSpace: "nowrap" }}>
-                    <span className={m.change_pct >= 0 ? "op-pos" : "op-neg"} style={{ fontWeight: 700 }}>
-                      {m.change_pct >= 0 ? `+${m.change_pct.toFixed(2)}%` : `${m.change_pct.toFixed(2)}%`}
-                    </span>
-                    <span className="op-muted" style={{ fontSize: 8.5, marginLeft: 4 }}>
-                      15m {m15 >= 0 ? `+${m15.toFixed(2)}%` : `${m15.toFixed(2)}%`}
-                    </span>
-                  </span>
+                  <div>
+                    <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>{m.ticker}</div>
+                    <div className="op-tabular" style={{ fontSize: "9.5px", color: toneColor(m.m15Tone) }}>{m.m15Text}</div>
+                  </div>
+                  <div className="op-tabular" style={{ fontSize: "11.5px", fontWeight: 600, color: toneColor(m.dayTone) }}>
+                    {m.dayPctText}
+                  </div>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+              {megacapsPanel.col2.map((m) => (
+                <div
+                  key={m.ticker}
+                  style={{
+                    background: "var(--bg-elevated)",
+                    border: "var(--border-subtle)",
+                    borderRadius: "4px",
+                    padding: "5px 8px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-primary)" }}>{m.ticker}</div>
+                    <div className="op-tabular" style={{ fontSize: "9.5px", color: toneColor(m.m15Tone) }}>{m.m15Text}</div>
+                  </div>
+                  <div className="op-tabular" style={{ fontSize: "11.5px", fontWeight: 600, color: toneColor(m.dayTone) }}>
+                    {m.dayPctText}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,9 +1,98 @@
+:root {
+  --bg-app: #090c10;
+  --bg-card: #0e1218;
+  --bg-elevated: #141922;
+  --border-subtle: 1px solid #1e2530;
+  --border-strong: 1px solid #2d3748;
+  --text-primary: #e6edf3;
+  --text-secondary: #7d8897;
+  --text-muted: #525c6a;
+  --color-up: #22c55e;
+  --color-teal: #14b8a6;
+  --color-down: #ef4444;
+  --color-down-soft: #f87171;
+  --color-amber: #f59e0b;
+  --color-vol-wall: #818cf8;
+  --color-neutral: #94a3b8;
+}
+
 .op-dashboard {
-  background: #0a0e17;
-  color: #e6edf3;
+  background: var(--bg-app);
+  color: var(--text-primary);
   min-height: 100vh;
   padding: 10px 14px 28px;
   font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.op-tabular {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.op-section-title {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.op-call-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--bg-card);
+  border: var(--border-subtle);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+}
+
+.op-call-strip-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.op-call-strip-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.op-call-strip-headline {
+  font-size: 12px;
+  color: var(--text-primary);
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.op-call-strip-base {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.op-call-strip-link {
+  font-size: 11px;
+  color: var(--color-teal);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 2px 4px;
+}
+
+.op-call-strip-link:hover {
+  text-decoration: underline;
 }
 
 .op-toolbar {

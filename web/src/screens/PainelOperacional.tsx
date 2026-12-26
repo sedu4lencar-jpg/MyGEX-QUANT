@@ -13,6 +13,8 @@ import FolegoPanel from "../components/dashboard/FolegoPanel";
 import LevelRuler from "../components/dashboard/LevelRuler";
 import DayMapZones from "../components/dashboard/DayMapZones";
 import DashboardFooter from "../components/dashboard/DashboardFooter";
+import { MarketCallStrip } from "../components/dashboard/MarketCallStrip";
+import { buildPanelViewModel } from "../lib/panelViewModels";
 import GexByExpiryMatrix from "../components/dashboard/GexByExpiryMatrix";
 import OptionsBeyondGex from "../components/dashboard/OptionsBeyondGex";
 import IvBandChart from "../components/dashboard/IvBandChart";
@@ -733,6 +735,7 @@ export default function PainelOperacional({
           </div>
         ) : (
           <>
+            <MarketCallStrip call={buildPanelViewModel(panelStates.kpi).latestCall} />
             {visibility.showKpiRibbon && (
               <KpiRibbon
                 state={panelStates.kpi}
