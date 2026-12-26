@@ -384,7 +384,7 @@ class HybridMarketState:
                 cand_str = _pin_strength(exp, cand, side)
                 side_ok = (cand >= spot) if side == "call" else (cand <= spot)
                 dominant = (now_t - last_t) >= 300.0 and side_ok and (locked_str <= 0.0 or cand_str >= 1.35 * locked_str)
-                if broke or dominant:
+                if (broke or dominant) and side_ok:
                     cur[name] = cand
                     cur[f"{name}_ts"] = now_t
 

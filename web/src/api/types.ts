@@ -283,6 +283,13 @@ export interface GexMap {
    *  reason "no_live_quotes": no bid, ask or IV anywhere in the selection (Cboe's first minutes after the open). */
   quotes?: { usable: boolean; reason: "no_live_quotes" | "no_usable_contracts" | null; live: number };
   levels: MapLevels;
+  structural_levels?: {
+    call_wall: number | null;
+    put_wall: number | null;
+    flip: number | null;
+    flip_zone_low: number | null;
+    flip_zone_high: number | null;
+  };
   profile_curve: { spot: number; net_gex: number }[];
   frozen_today: FrozenToday | null;
   /** SPX/NDX only (null otherwise): the index now, estimated from the live SPY/QQQ trade, because Cboe's value runs

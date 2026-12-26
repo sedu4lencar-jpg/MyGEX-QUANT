@@ -5,6 +5,7 @@ from gexlab.core.greeks import (
     accumulate_delta_volume,
     compute_expected_move,
     compute_exposures,
+    compute_flip_zone,
     compute_greeks_vectorized,
     compute_max_pain,
     compute_whatif_matrix,
@@ -146,3 +147,24 @@ def test_whatif_em_and_lee_ready():
         (180, 9.97, 9.98, 10.02),   # -30 sell
     ])
     assert dv == 20.0
+
+
+def test_flip_zone_and_oi_vol_coherence():
+    S0 = 600.0
+    K = np.array([590.0, 610.0, 590.0, 610.0])
+    is_call = np.array([True, True, False, False])
+    oi = np.array([200.0, 3000.0, 1000.0, 100.0])
+    vol = np.array([0.0, 500.0, 12000.0, 0.0])  # Heavy intraday put volume shifts Flip UP toward calls
+    T = np.full(4, 2.0 / 365.0)
+    sigma = np.full(4, 0.20)
+
+    fz_oi = compute_flip_zone(S0, K, T, sigma, oi, is_call, r=0.0, q=0.0, band=0.10, grid_points=200)
+    fz_vol = compute_flip_zone(S0, K, T, sigma, oi, is_call, r=0.0, q=0.0, volume=vol, alpha_vol=0.5, band=0.10, grid_points=200)
+
+    assert fz_oi["flip"] is not None and fz_vol["flip"] is not None
+    assert fz_vol["flip"] > fz_oi["flip"]
+    assert fz_vol["zone_low"] < fz_vol["flip"] < fz_vol["zone_high"]
+
+    # Net GEX at spot must agree in sign with (S0 - flip) under the same volume weighting
+    exp_vol = compute_exposures(S0, K, T, sigma, oi, is_call, r=0.0, q=0.0, volume=vol, alpha_vol=0.5)
+    assert (exp_vol.total_net_gex > 0) == (S0 > fz_vol["flip"])

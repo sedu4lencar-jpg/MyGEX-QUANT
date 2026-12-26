@@ -55,6 +55,9 @@ export interface DashboardState {
     cw_0dte: number | null;
     g_plus: number | null;
     gamma_flip: number | null;
+    flip_zone_low?: number | null;
+    flip_zone_high?: number | null;
+    flip_14d?: number | null;
     max_pain: number | null;
     g_minus: number | null;
     pw_0dte: number | null;

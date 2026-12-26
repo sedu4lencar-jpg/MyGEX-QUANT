@@ -478,6 +478,7 @@ def build_map(ticker: str, expiries: list[str] | None, signed: bool, positions: 
         "levels": {"call_wall": lv.call_wall, "put_wall": lv.put_wall,
                    "zero_gamma": lv.zero_gamma, "nearest_zero_gamma": lv.nearest_zero_gamma,
                    "regime": lv.regime if quotes["usable"] else None},
+        "structural_levels": G.structural_levels(pos, spot),
         "profile_curve": prof,
         "frozen_today": (
             {"captured_at": iso_z(chain.as_of), "status": "eligible", "reason": None, "call_wall": lv.call_wall,

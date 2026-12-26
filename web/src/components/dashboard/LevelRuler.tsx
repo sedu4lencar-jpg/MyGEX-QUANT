@@ -134,9 +134,17 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
     const spotY = spotYRaw;
     const flipItem = rows.find((r) => r.key === "flip");
     const flipY = flipItem ? flipItem.y : height * 0.55;
+    const zLo = levels.flip_zone_low;
+    const zHi = levels.flip_zone_high;
+    let flipZoneTop: number | null = null;
+    let flipZoneBot: number | null = null;
+    if (zLo != null && zHi != null && zHi > zLo) {
+      flipZoneTop = Math.max(12, Math.min(height - 20, yRaw(zHi)));
+      flipZoneBot = Math.max(12, Math.min(height - 20, yRaw(zLo)));
+    }
 
-    return { rows, spotY, flipY, height };
-  }, [rawItems, spot, sigDay, state.gex_by_strike, findNearestGex]);
+    return { rows, spotY, flipY, flipZoneTop, flipZoneBot, height };
+  }, [rawItems, spot, sigDay, state.gex_by_strike, findNearestGex, levels.flip_zone_low, levels.flip_zone_high]);
 
   const handleCopyTv = async () => {
     try {
@@ -212,6 +220,18 @@ export default function LevelRuler({ state, unit, unitOptions, onSelectUnit }: P
             fill="url(#rulerNegZone)"
             rx="4"
           />
+          {positioned.flipZoneTop != null && positioned.flipZoneBot != null && positioned.flipZoneBot > positioned.flipZoneTop && (
+            <rect
+              x={axisX - 22}
+              y={positioned.flipZoneTop}
+              width="44"
+              height={Math.max(3, positioned.flipZoneBot - positioned.flipZoneTop)}
+              fill="rgba(245, 158, 11, 0.16)"
+              stroke="rgba(245, 158, 11, 0.45)"
+              strokeWidth="0.8"
+              rx="3"
+            />
+          )}
           <line x1={axisX} y1="12" x2={axisX} y2={positioned.height - 20} stroke="#283548" strokeWidth="1.5" />
 
           <text x={axisX} y={positioned.height - 6} textAnchor="middle" fill="#64748b" fontSize="8" fontFamily="JetBrains Mono" fontWeight="700">

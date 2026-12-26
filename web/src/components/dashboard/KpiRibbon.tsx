@@ -96,7 +96,13 @@ export default function KpiRibbon({ state, unit, unitOptions, onSelectUnit }: Pr
             : "—"}
         </div>
         <div className="op-kpi-sub">
-          zero gamma {fmtNum(kpis.flip_live, 2)} · {(kpis.flip_dist_live ?? 0) >= 0 ? "acima" : "abaixo"} · pub. {fmtNum(kpis.flip_pub, 2)}
+          zero gamma {fmtNum(kpis.flip_live, decimals)} · {(kpis.flip_dist_live ?? 0) >= 0 ? "acima" : "abaixo"}
+          {state.levels.flip_zone_low != null && state.levels.flip_zone_high != null && state.levels.flip_zone_high > state.levels.flip_zone_low && (
+            <> · zone {fmtNum(state.levels.flip_zone_low, decimals)}–{fmtNum(state.levels.flip_zone_high, decimals)}</>
+          )}
+          {state.levels.flip_14d != null && (
+            <> · 14d {fmtNum(state.levels.flip_14d, decimals)}</>
+          )}
         </div>
       </div>
 

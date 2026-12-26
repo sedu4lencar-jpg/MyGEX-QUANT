@@ -42,6 +42,8 @@ interface OverlayLayout {
   axisX: number;
   liveX: number | null;
   flipY: number | null;
+  flipZoneTop: number | null;
+  flipZoneBot: number | null;
   plotWidth: number;
   plotHeight: number;
 }
@@ -90,6 +92,8 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
     axisX: 240,
     liveX: null,
     flipY: null,
+    flipZoneTop: null,
+    flipZoneBot: null,
     plotWidth: 600,
     plotHeight: 340,
   });
@@ -216,9 +220,24 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
         }
       }
 
-      setOverlayLayout({ bars: mapped, axisX, liveX, flipY, plotWidth, plotHeight });
+      let flipZoneTop: number | null = null;
+      let flipZoneBot: number | null = null;
+      if (state.levels.flip_zone_high != null && state.levels.flip_zone_low != null && state.levels.flip_zone_high > state.levels.flip_zone_low) {
+        const yHi = series.priceToCoordinate(state.levels.flip_zone_high);
+        const yLo = series.priceToCoordinate(state.levels.flip_zone_low);
+        if (yHi != null && yLo != null && Number.isFinite(yHi) && Number.isFinite(yLo)) {
+          const top = Math.max(4, Math.min(Number(yHi), Number(yLo)));
+          const bot = Math.min(plotHeight - 16, Math.max(Number(yHi), Number(yLo)));
+          if (bot > top) {
+            flipZoneTop = top;
+            flipZoneBot = bot;
+          }
+        }
+      }
+
+      setOverlayLayout({ bars: mapped, axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight });
     };
-  }, [state.gex_by_strike, state.levels.gamma_flip, allBars, openAnchorTime, profileAnchor, profileMode]);
+  }, [state.gex_by_strike, state.levels.gamma_flip, state.levels.flip_zone_low, state.levels.flip_zone_high, allBars, openAnchorTime, profileAnchor, profileMode]);
 
   syncOverlayRef.current = syncGexOverlay;
 
@@ -524,7 +543,7 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
   };
   const anchorLabel = profileAnchor === "open" ? "Abertura" : profileAnchor === "live" ? "Preço" : "Direita";
 
-  const { axisX, liveX, flipY, plotWidth, plotHeight } = overlayLayout;
+  const { axisX, liveX, flipY, flipZoneTop, flipZoneBot, plotWidth, plotHeight } = overlayLayout;
   const leftAvail = Math.max(40, axisX - 16);
   const rightAvail = Math.max(40, plotWidth - axisX - 16);
   const halfSpan = Math.min(130, leftAvail, rightAvail);
@@ -659,6 +678,16 @@ export default function NasdaqMainChart({ state, unit, unitOptions, onSelectUnit
               overflow: "visible",
             }}
           >
+            {flipZoneTop != null && flipZoneBot != null && flipZoneBot > flipZoneTop && (
+              <rect
+                x={0}
+                y={flipZoneTop}
+                width={plotWidth}
+                height={Math.max(2, flipZoneBot - flipZoneTop)}
+                fill="rgba(245, 158, 11, 0.10)"
+              />
+            )}
+
             {flipY != null && (
               <line
                 x1={0}

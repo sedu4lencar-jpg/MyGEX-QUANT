@@ -19,13 +19,20 @@ def test_dashboard_endpoints_demo_mode(monkeypatch):
         assert len(j["breadth"]["sectors"]) == 5
         assert len(j["breadth"]["heatmap"]) == 29
 
-        # QQQ -> MNQ unit conversion keeps call_wall >= put_wall
+        # QQQ -> MNQ unit conversion keeps call_wall >= put_wall and exposes Flip Zone
         r_mnq = client.get("/api/dashboard/state?ticker=QQQ&unit=MNQ")
         assert r_mnq.status_code == 200
         jm = r_mnq.json()
         assert jm["unit"] == "MNQ"
         assert jm["kpis"]["spot"] > 10000
         assert jm["levels"]["cw_0dte"] >= jm["levels"]["pw_0dte"]
+        assert "flip_zone_low" in jm["levels"] and "flip_zone_high" in jm["levels"] and "flip_14d" in jm["levels"]
+
+        r_map = client.get("/api/map?ticker=QQQ")
+        assert r_map.status_code == 200
+        slv = r_map.json().get("structural_levels")
+        assert slv is not None
+        assert slv["call_wall"] >= slv["put_wall"]
 
         # Secondary asset GLD -> XAU
         r_gld = client.get("/api/dashboard/state?ticker=GLD")

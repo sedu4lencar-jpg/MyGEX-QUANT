@@ -976,7 +976,11 @@ function LevelsPanel({
         value: strike(levels.call_wall),
         valueClass: "g",
         sub: distText(levels.call_wall, S, t, ref),
-        def: frozen ? nowNote(m.levels.call_wall, strike) : m.signed ? undefined : "Largest call exposure.",
+        def: frozen
+          ? nowNote(m.levels.call_wall, strike)
+          : m.structural_levels?.call_wall != null && m.structural_levels.call_wall !== levels.call_wall
+          ? `PinGEX structural: ${strike(m.structural_levels.call_wall)}`
+          : m.signed ? undefined : "Largest call exposure.",
       },
       {
         key: "pw",
@@ -990,7 +994,11 @@ function LevelsPanel({
         value: strike(levels.put_wall),
         valueStyle: { color: "var(--purple-1)" },
         sub: distText(levels.put_wall, S, t, ref),
-        def: frozen ? nowNote(m.levels.put_wall, strike) : m.signed ? undefined : "Largest put exposure.",
+        def: frozen
+          ? nowNote(m.levels.put_wall, strike)
+          : m.structural_levels?.put_wall != null && m.structural_levels.put_wall !== levels.put_wall
+          ? `PinGEX structural: ${strike(m.structural_levels.put_wall)}`
+          : m.signed ? undefined : "Largest put exposure.",
       },
     );
   }
@@ -1001,6 +1009,8 @@ function LevelsPanel({
   const atFlip = !!live?.at_flip;
   const tot = live ? { call_gex: live.call_gex ?? 0, put_gex: live.put_gex ?? 0, net_gex: live.net_gex ?? 0 } : m.totals;
   if (m.signed) {
+    const fzLo = m.structural_levels?.flip_zone_low;
+    const fzHi = m.structural_levels?.flip_zone_high;
     tiles.push(
       {
         key: "zg",
@@ -1017,7 +1027,9 @@ function LevelsPanel({
         sub: zgNow === null ? "no crossing within 10%" : distText(zgNow, S, t, ref),
         def: (
           <>
-            Where modeled net GEX crosses zero. {nowNote(m.levels.nearest_zero_gamma, (v) => (v === null ? "none" : px(v, m.ticker)))}
+            Where modeled net GEX crosses zero.
+            {!frozen && fzLo != null && fzHi != null && fzHi > fzLo && ` Flip Zone ${px(fzLo, m.ticker)}–${px(fzHi, m.ticker)}.`}{" "}
+            {nowNote(m.levels.nearest_zero_gamma, (v) => (v === null ? "none" : px(v, m.ticker)))}
           </>
         ),
       },

@@ -23,6 +23,7 @@ from gexlab.analytics.folego import analyze_all_timeframes
 from gexlab.core.greeks import (
     compute_expected_move,
     compute_exposures,
+    compute_flip_zone,
     compute_max_pain,
     compute_whatif_matrix,
     find_gamma_flips,
@@ -249,10 +250,10 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     exp0 = compute_exposures(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol, wall_spot=wall_spot)
     exp14 = compute_exposures(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol, wall_spot=wall_spot)
 
-    flips = find_gamma_flips(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, band=0.10, grid_points=200)
-    if not flips:
-        flips = find_gamma_flips(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, band=0.10, grid_points=200)
-    raw_flip = nearest_gamma_flip(flips, spot)
+    fz0 = compute_flip_zone(spot, K0, T0, sig0, oi0, ic0, r=r_rate, q=q_yield, volume=vol0, alpha_vol=alpha_vol, band=0.10, grid_points=200)
+    fz14 = compute_flip_zone(spot, K14, T14, sig14, oi14, ic14, r=r_rate, q=q_yield, volume=vol14, alpha_vol=alpha_vol, band=0.10, grid_points=200)
+    fz_active = fz0 if fz0["flip"] is not None else fz14
+    raw_flip = fz_active["flip"]
     ny_day_str = now_utc.astimezone(NY).date().isoformat()
     locked_lv = st.stabilize_daily_levels(
         tk,
@@ -290,6 +291,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
     cw14_d = _px(cw14_native)
     pw14_d = _px(pw14_native)
     flip_d = _px(flip)
+    flip_zone_low_d = _px(fz_active["zone_low"])
+    flip_zone_high_d = _px(fz_active["zone_high"])
+    flip_14d_d = _px(fz14["flip"])
     mp0_d = _px(mp0)
     gp_d = _px(exp14.g_plus)
     gm_d = _px(exp14.g_minus)
@@ -736,6 +740,9 @@ def _build_dashboard_state(ticker: str = "NDX", unit: str = "NDX", positions: st
             "cw_0dte": cw0_d,
             "g_plus": gp_d,
             "gamma_flip": flip_d,
+            "flip_zone_low": flip_zone_low_d,
+            "flip_zone_high": flip_zone_high_d,
+            "flip_14d": flip_14d_d,
             "max_pain": mp0_d,
             "g_minus": gm_d,
             "pw_0dte": pw0_d,

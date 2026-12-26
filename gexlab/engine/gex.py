@@ -426,3 +426,28 @@ def filter_expiries(contracts: list[Contract], expiries: set[date] | None) -> li
     if not expiries:
         return list(contracts)
     return [c for c in contracts if c.expiry in expiries]
+
+
+def structural_levels(contracts: list[Contract], spot: float) -> dict:
+    """PinGEX-at-strike directional walls (Call >= spot, Put <= spot) & Flip Zone matching Painel Operacional."""
+    valid = [c for c in contracts if c.valid and c.T and c.T > 0 and c.iv]
+    if not valid or spot <= 0:
+        return {"call_wall": None, "put_wall": None, "flip": None, "flip_zone_low": None, "flip_zone_high": None}
+    from gexlab.core.greeks import compute_exposures, compute_flip_zone
+
+    K = np.array([c.strike for c in valid], dtype=float)
+    T = np.array([c.T for c in valid], dtype=float)
+    iv = np.array([c.iv for c in valid], dtype=float)
+    oi = np.array([float(c.oi or 0.0) for c in valid], dtype=float)
+    ic = np.array([c.type == "call" for c in valid], dtype=bool)
+    mult = float(valid[0].multiplier or 100.0)
+
+    exp = compute_exposures(spot, K, T, iv, oi, ic, r=0.0, q=0.0, multiplier=mult, wall_spot=spot)
+    fz = compute_flip_zone(spot, K, T, iv, oi, ic, r=0.0, q=0.0, multiplier=mult, band=0.10, grid_points=200)
+    return {
+        "call_wall": exp.call_wall,
+        "put_wall": exp.put_wall,
+        "flip": round(fz["flip"], 4) if fz["flip"] is not None else None,
+        "flip_zone_low": round(fz["zone_low"], 4) if fz["zone_low"] is not None else None,
+        "flip_zone_high": round(fz["zone_high"], 4) if fz["zone_high"] is not None else None,
+    }

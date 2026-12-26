@@ -285,6 +285,8 @@ def find_gamma_flips(
     r: float = 0.0418,
     q: float = 0.0,
     multiplier: float = 100.0,
+    volume: np.ndarray | None = None,
+    alpha_vol: float = 0.0,
     dealer_signs: np.ndarray | None = None,
     band: float = 0.10,
     grid_points: int = 200,
@@ -299,9 +301,13 @@ def find_gamma_flips(
     T_eff = np.maximum(np.asarray(T, dtype=float), T_MIN_YEARS)
     sig_eff = np.maximum(np.asarray(sigma, dtype=float), 1e-4)
     oi_arr = np.maximum(np.asarray(oi, dtype=float), 0.0)
+    if volume is not None and alpha_vol > 0.0:
+        oi_eff = oi_arr + alpha_vol * np.maximum(np.asarray(volume, dtype=float), 0.0)
+    else:
+        oi_eff = oi_arr
     call_mask = np.asarray(is_call, dtype=bool)
     signs = np.where(call_mask, 1.0, -1.0) if dealer_signs is None else np.asarray(dealer_signs, dtype=float)
-    weights = signs * oi_arr * multiplier
+    weights = signs * oi_eff * multiplier
 
     def net_gex_scalar(s: float) -> float:
         g = compute_greeks_vectorized(s, K_arr, T_eff, r, q, sig_eff, call_mask)
@@ -336,6 +342,122 @@ def nearest_gamma_flip(roots: Sequence[float], spot: float) -> float | None:
     if not roots:
         return None
     return float(min(roots, key=lambda x: (abs(x - spot), x)))
+
+
+def compute_flip_zone(
+    S0: float,
+    K: np.ndarray,
+    T: np.ndarray,
+    sigma: np.ndarray,
+    oi: np.ndarray,
+    is_call: np.ndarray,
+    *,
+    r: float = 0.0418,
+    q: float = 0.0,
+    multiplier: float = 100.0,
+    volume: np.ndarray | None = None,
+    alpha_vol: float = 0.0,
+    dealer_signs: np.ndarray | None = None,
+    band: float = 0.10,
+    grid_points: int = 200,
+    neutral_frac: float = 0.05,
+) -> dict:
+    """Compute primary Gamma Flip root, all crossing roots, and continuous Flip Zone
+    [zone_low, zone_high] where |NetGEX(S)| <= neutral_frac * GrossGEX(S) around the
+    primary crossing (merging nearby roots within 2% of spot).
+    """
+    K_arr = np.asarray(K, dtype=float)
+    if K_arr.size == 0 or S0 <= 0:
+        return {"flip": None, "roots": [], "zone_low": None, "zone_high": None}
+
+    T_eff = np.maximum(np.asarray(T, dtype=float), T_MIN_YEARS)
+    sig_eff = np.maximum(np.asarray(sigma, dtype=float), 1e-4)
+    oi_arr = np.maximum(np.asarray(oi, dtype=float), 0.0)
+    if volume is not None and alpha_vol > 0.0:
+        oi_eff = oi_arr + alpha_vol * np.maximum(np.asarray(volume, dtype=float), 0.0)
+    else:
+        oi_eff = oi_arr
+    call_mask = np.asarray(is_call, dtype=bool)
+    signs = np.where(call_mask, 1.0, -1.0) if dealer_signs is None else np.asarray(dealer_signs, dtype=float)
+    signed_w = signs * oi_eff * multiplier
+    gross_w = oi_eff * multiplier
+
+    def _net_gross_grid(b: float):
+        grid = np.linspace(S0 * (1.0 - b), S0 * (1.0 + b), grid_points)
+        g = compute_greeks_vectorized(grid[:, None], K_arr[None, :], T_eff[None, :], r, q, sig_eff[None, :], call_mask[None, :])
+        scale = (grid ** 2) * 0.01
+        net_vals = (g.gamma @ signed_w) * scale
+        gross_vals = (g.gamma @ gross_w) * scale
+        return grid, net_vals, gross_vals
+
+    def _net_scalar(s: float) -> float:
+        g = compute_greeks_vectorized(s, K_arr, T_eff, r, q, sig_eff, call_mask)
+        return float(np.sum(signed_w * g.gamma) * s * s * 0.01)
+
+    b_used = band
+    grid, net_vals, gross_vals = _net_gross_grid(b_used)
+
+    def _find_roots(gr: np.ndarray, nv: np.ndarray) -> list[float]:
+        found: list[float] = []
+        for i in range(len(gr) - 1):
+            va, vb = float(nv[i]), float(nv[i + 1])
+            if va == 0.0:
+                found.append(float(gr[i]))
+            elif (va > 0.0) != (vb > 0.0):
+                try:
+                    found.append(float(brentq(_net_scalar, float(gr[i]), float(gr[i + 1]), xtol=1e-4)))
+                except ValueError:
+                    pass
+        if nv.size and float(nv[-1]) == 0.0:
+            found.append(float(gr[-1]))
+        return found
+
+    roots = _find_roots(grid, net_vals)
+    if not roots and band < 0.15:
+        b_used = 0.15
+        grid, net_vals, gross_vals = _net_gross_grid(b_used)
+        roots = _find_roots(grid, net_vals)
+
+    primary = nearest_gamma_flip(roots, S0)
+    if primary is None:
+        return {"flip": None, "roots": [], "zone_low": None, "zone_high": None}
+
+    ratio = np.abs(net_vals) / np.maximum(gross_vals, 1e-9)
+    idx0 = int(np.argmin(np.abs(grid - primary)))
+    left_i = idx0
+    while left_i > 0 and ratio[left_i - 1] <= neutral_frac:
+        left_i -= 1
+    right_i = idx0
+    while right_i < len(grid) - 1 and ratio[right_i + 1] <= neutral_frac:
+        right_i += 1
+
+    z_lo = float(grid[left_i])
+    if left_i > 0 and ratio[left_i - 1] > neutral_frac >= ratio[left_i]:
+        denom = float(ratio[left_i - 1] - ratio[left_i])
+        if denom > 1e-12:
+            t = float((neutral_frac - ratio[left_i]) / denom)
+            z_lo = float(grid[left_i] - t * (grid[left_i] - grid[left_i - 1]))
+
+    z_hi = float(grid[right_i])
+    if right_i < len(grid) - 1 and ratio[right_i + 1] > neutral_frac >= ratio[right_i]:
+        denom = float(ratio[right_i + 1] - ratio[right_i])
+        if denom > 1e-12:
+            t = float((neutral_frac - ratio[right_i]) / denom)
+            z_hi = float(grid[right_i] + t * (grid[right_i + 1] - grid[right_i]))
+
+    near_roots = [rt for rt in roots if abs(rt - primary) <= 0.02 * S0]
+    if near_roots:
+        z_lo = min(z_lo, min(near_roots))
+        z_hi = max(z_hi, max(near_roots))
+    z_lo = min(z_lo, primary)
+    z_hi = max(z_hi, primary)
+
+    return {
+        "flip": primary,
+        "roots": roots,
+        "zone_low": float(round(z_lo, 4)),
+        "zone_high": float(round(z_hi, 4)),
+    }
 
 
 def compute_max_pain(
