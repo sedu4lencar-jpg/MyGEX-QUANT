@@ -173,7 +173,7 @@ export function KpiRibbon({
         <div className="op-tabular" style={{ fontSize: "20px", fontWeight: 600, color: toneColor(vm.roro.tone), whiteSpace: "nowrap" }}>
           {vm.roro.valueText}
         </div>
-        <div className="op-tabular" style={{ fontSize: "10px", color: "var(--text-secondary)", marginTop: "4px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <div className="op-tabular" style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "4px", lineHeight: 1.25 }}>
           {vm.roro.subline}
         </div>
       </div>
@@ -186,10 +186,10 @@ export function KpiRibbon({
         <div className="op-tabular" style={{ fontSize: "20px", fontWeight: 600, color: toneColor(vm.techLead.tone), whiteSpace: "nowrap" }}>
           {vm.techLead.valueText}
         </div>
-        <div className="op-tabular" style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "3px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <div className="op-tabular" style={{ fontSize: "9.5px", color: "var(--text-secondary)", marginTop: "3px", lineHeight: 1.25 }}>
           {vm.techLead.subline1}
         </div>
-        <div style={{ fontSize: "10px", color: "var(--text-muted)", marginTop: "1px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+        <div style={{ fontSize: "10px", color: "var(--text-muted)", marginTop: "1px", lineHeight: 1.25 }}>
           {vm.techLead.subline2}
         </div>
       </div>

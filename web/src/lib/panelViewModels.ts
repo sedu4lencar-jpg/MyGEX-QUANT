@@ -368,13 +368,21 @@ export function buildMacroSparkCards(
     const windowDiff = firstVal != null && lastVal != null ? lastVal - firstVal : 0;
     const windowTone: SemanticTone = windowDiff >= 0 ? "up" : "down";
 
-    // Distinct 15m vs D1: prefer macro_direction m15_pct/d1_pct, else compute 15m from points
-    const md = macroDirection?.find((m) => m.asset.toUpperCase() === d.key);
-    let val15m: number | null = md?.m15_pct ?? null;
+    // Distinct 15m vs D1: compute 15m from recent points (~15m lookback) or distinct m15_pct; D1 from d1_pct or change_pct
+    const md = macroDirection?.find((m) => {
+      const a = m.asset.toUpperCase().replace(/[^A-Z0-9]/g, "");
+      return a === d.key || (d.key === "US10" && a.includes("10")) || (d.key === "US02" && a.includes("02"));
+    });
+    const valD1: number | null = md?.d1_pct ?? s?.change_pct ?? null;
+    let val15m: number | null =
+      md?.m15_pct != null && md.m15_pct !== valD1 ? md.m15_pct : null;
     if (val15m == null && hasData && lastVal != null) {
       const lastT = pts[pts.length - 1].time;
-      const targetT = lastT - 15 * 60;
-      const refPt = [...pts].reverse().find((p) => p.time <= targetT) ?? pts[Math.max(0, pts.length - 16)];
+      const hasEpoch = lastT > 0 && pts[0].time > 0 && lastT > pts[0].time;
+      const refPt = hasEpoch
+        ? [...pts].reverse().find((p) => p.time <= lastT - 15 * 60) ??
+          pts[Math.max(0, pts.length - Math.min(16, Math.max(2, Math.floor(pts.length / 4))))]
+        : pts[Math.max(0, pts.length - Math.min(16, Math.max(2, Math.floor(pts.length / 4))))];
       if (refPt && refPt.value !== 0) {
         val15m =
           d.unitSuffix === "bps"
@@ -382,7 +390,7 @@ export function buildMacroSparkCards(
             : ((lastVal - refPt.value) / Math.abs(refPt.value)) * 100;
       }
     }
-    const valD1: number | null = md?.d1_pct ?? s?.change_pct ?? null;
+    if (val15m == null) val15m = md?.m15_pct ?? null;
     const decimals = d.unitSuffix === "bps" ? 1 : 2;
     return {
       key: d.key,

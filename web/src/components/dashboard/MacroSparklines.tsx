@@ -197,7 +197,7 @@ export default function MacroSparklines({
           </span>
         </div>
 
-        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px", paddingRight: "26px" }}>
           <div style={{ display: "inline-flex", background: "var(--bg-elevated)", border: "var(--border-subtle)", borderRadius: "4px", padding: "1px" }}>
             {(["1h", "4h", "24h"] as const).map((w) => (
               <button
